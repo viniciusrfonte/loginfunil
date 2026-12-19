@@ -18,6 +18,7 @@ CRM comercial próprio da Rhino Máquinas, baseado no **Funil Padrão** (8 etapa
 - **Ficha do cliente:** dados, qualificação (perguntas do treinamento, sinais de lead quente, classificação), linha do tempo, propostas, histórico de alterações, próximas atividades, botão de WhatsApp e transferência entre vendedores.
 - **Follow-ups:** vencidos, hoje, próximos 7 dias, sem primeiro atendimento, sem próxima atividade e parados além do prazo.
 - **Relatórios (gestão):** desempenho por vendedor, conversão entre etapas, tempo médio de fechamento, motivos de perda, produtos, origens, desempenho mensal e oportunidades paradas. Exportação para Excel.
+- **Material de apoio:** catálogos, tabelas, vídeos e QR codes da pasta INTERFORM do Drive (`src/lib/material.ts`). Botão **Treinamento** no topo do menu.
 - **Usuários (admin):** cadastro, perfis de acesso (Administrador, Gestor comercial, Vendedor) e ativação ou desativação.
 
 ## Regras garantidas pelo banco de dados
@@ -26,7 +27,7 @@ Valem mesmo que alguém tente burlar pela tela:
 
 - Todo lead começa em **Sem contato** e tem um vendedor responsável.
 - Só avança uma etapa por vez, nos caminhos permitidos pelo treinamento.
-- Critérios de cada etapa, como contato registrado, campos obrigatórios, proposta registrada, justificativa e tarefa de retorno.
+- Campos obrigatórios por etapa: WhatsApp (Em qualificação); setor e origem, mais a necessidade confirmada (Em andamento); e-mail, cidade, estado e máquina(s) com valor (Proposta enviada); decisão de compra e dados de contrato (Em fechamento); pedido assinado e pagamento/financiamento (Máquina vendida); motivo e tarefa de retorno (Interesse futuro); justificativa (Desqualificado).
 - **Desqualificado** exige justificativa. A reabertura volta para a etapa em que o negócio estava.
 - **Máquina vendida** é final e marca o negócio como ganho.
 - Vendedor só vê e altera os próprios leads. Só gestor e administrador transferem oportunidades. Só o administrador exclui.
@@ -50,6 +51,7 @@ src/components/          Formulários, janela de mudança de etapa, cartões, fi
 | `leads` | Cliente e oportunidade, etapa, qualificação, fechamento e perda |
 | `atividades` | Contatos realizados (ligação, WhatsApp, e-mail, reunião, visita, anotação) e tarefas agendadas |
 | `propostas` | Propostas comerciais (produto, configuração, valor, data) |
+| `lead_maquinas` | Máquinas de cada lead, com o valor de cada uma (o total vai para o lead) |
 | `historico_etapas` | Toda mudança de etapa, com usuário e data |
 | `lead_alteracoes` | Auditoria de alterações de dados (antes e depois) |
 
