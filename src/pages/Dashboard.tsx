@@ -4,7 +4,7 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import Filtros, { aplicarFiltros, type ValoresFiltro } from '../components/Filtros'
 import { useAuth } from '../lib/auth'
 import { alertasDoLead, carregarLeads, carregarPropostas, carregarTarefasPendentes, proximasPorLead } from '../lib/data'
-import { ETAPAS } from '../lib/funil'
+import { ETAPAS, maquinasDoLead } from '../lib/funil'
 import { fmtMoeda, fmtNum, fmtPct } from '../lib/format'
 import { mensagemErro } from '../lib/supabase'
 import type { Atividade, Lead, Proposta } from '../lib/types'
@@ -53,7 +53,7 @@ export default function Dashboard() {
       retornoAtrasado: atuais.filter((l) => alertasDoLead(l, proximas.get(l.id)).followupVencido).length,
       porEtapa: ETAPAS.map((e) => ({ nome: `${e.id}. ${e.nome}`, qtd: doPeriodo.filter((l) => l.etapa === e.id).length, cor: e.cor })),
       porOrigem: agrupar(doPeriodo, (l) => l.origem || 'Não informada'),
-      porProduto: agrupar(doPeriodo, (l) => l.produto_interesse || 'Não informado'),
+      porProduto: agruparMaquinas(doPeriodo),
     }
   }, [leads, tarefas, propostas, filtros])
 
@@ -111,11 +111,11 @@ export default function Dashboard() {
           </ResponsiveContainer>
         </div>
         <div className="card card-pad">
-          <h2>Produtos mais procurados</h2>
-          <ResponsiveContainer width="100%" height={240}>
+          <h2>Máquinas mais procuradas</h2>
+          <ResponsiveContainer width="100%" height={280}>
             <BarChart data={k.porProduto} margin={{ right: 10 }}>
               <CartesianGrid vertical={false} stroke="#eef1ef" />
-              <XAxis dataKey="nome" tick={{ fontSize: 12 }} />
+              <XAxis dataKey="nome" tick={{ fontSize: 11 }} interval={0} angle={-20} textAnchor="end" height={70} />
               <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
               <Tooltip formatter={(v) => [v, 'Leads']} />
               <Bar dataKey="qtd" fill="#c9a000" radius={[4, 4, 0, 0]} />
@@ -140,6 +140,12 @@ function agrupar(leads: Lead[], chave: (l: Lead) => string) {
   const m = new Map<string, number>()
   for (const l of leads) m.set(chave(l), (m.get(chave(l)) ?? 0) + 1)
   return [...m.entries()].map(([nome, qtd]) => ({ nome, qtd })).sort((a, b) => b.qtd - a.qtd)
+}
+
+function agruparMaquinas(leads: Lead[]) {
+  const m = new Map<string, number>()
+  for (const l of leads) for (const q of maquinasDoLead(l.maquina_interesse)) m.set(q, (m.get(q) ?? 0) + 1)
+  return [...m.entries()].map(([nome, qtd]) => ({ nome, qtd })).sort((a, b) => b.qtd - a.qtd).slice(0, 10)
 }
 
 function Kpi({ t, v, alerta, destaque, link }: { t: string; v: string; alerta?: boolean; destaque?: boolean; link?: string }) {

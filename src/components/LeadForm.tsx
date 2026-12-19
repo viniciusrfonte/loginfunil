@@ -1,57 +1,85 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import Modal from './Modal'
+import MaquinasEditor from './MaquinasEditor'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { ESTADOS, ORIGENS, PRODUTOS, SETORES } from '../lib/funil'
+import { carregarMaquinas, salvarMaquinas } from '../lib/data'
+import { ESTADOS, ORIGENS, SETORES, type MaquinaLead } from '../lib/funil'
 import type { Lead } from '../lib/types'
 
-type Campos = Pick<Lead, 'nome' | 'empresa' | 'cnpj' | 'telefone' | 'whatsapp' | 'email' | 'cidade' | 'estado' | 'setor' | 'origem' | 'produto_interesse' | 'maquina_interesse' | 'valor_estimado' | 'vendedor_id'>
+type Campos = Pick<Lead, 'nome' | 'whatsapp' | 'email' | 'cidade' | 'estado' | 'setor' | 'origem'>
+const VAZIO: Campos = { nome: '', whatsapp: '', email: '', cidade: '', estado: '', setor: '', origem: '' }
 
-const VAZIO: Campos = {
-  nome: '', empresa: '', cnpj: '', telefone: '', whatsapp: '', email: '', cidade: '', estado: '',
-  setor: '', origem: '', produto_interesse: '', maquina_interesse: '', valor_estimado: null, vendedor_id: '',
+/** Quando cada campo passa a ser obrigatório no Funil Padrão. */
+const QUANDO: Partial<Record<keyof Campos | 'maquinas', string>> = {
+  whatsapp: 'obrigatório em Qualificação',
+  setor: 'obrigatório em Andamento',
+  origem: 'obrigatório em Andamento',
+  email: 'obrigatório em Proposta enviada',
+  cidade: 'obrigatório em Proposta enviada',
+  estado: 'obrigatório em Proposta enviada',
+  maquinas: 'obrigatório em Proposta enviada',
 }
 
 export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; aoFechar: () => void; aoSalvar: (id: string) => void }) {
-  const { perfil, usuarios, ehGestao } = useAuth()
+  const { perfil } = useAuth()
   const [f, setF] = useState<Campos>(() => {
-    if (!lead) return { ...VAZIO, vendedor_id: perfil!.id }
+    if (!lead) return { ...VAZIO }
     const c = { ...VAZIO }
-    for (const k of Object.keys(VAZIO) as (keyof Campos)[]) (c as Record<string, unknown>)[k] = lead[k] ?? (k === 'valor_estimado' ? null : '')
+    for (const k of Object.keys(VAZIO) as (keyof Campos)[]) c[k] = (lead[k] as string) ?? ''
+    if (!c.whatsapp && lead.telefone) c.whatsapp = lead.telefone
     return c
   })
+  const [maquinas, setMaquinas] = useState<MaquinaLead[]>([])
+  const [carregou, setCarregou] = useState(!lead)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
-  const vendedores = usuarios.filter((u) => u.ativo)
 
-  const set = (k: keyof Campos, v: string | number | null) => setF((x) => ({ ...x, [k]: v }))
+  useEffect(() => {
+    if (lead) carregarMaquinas(lead.id).then((m) => { setMaquinas(m); setCarregou(true) }).catch((e) => setErro(mensagemErro(e)))
+  }, [lead])
+
+  const set = (k: keyof Campos, v: string) => setF((x) => ({ ...x, [k]: v }))
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
     setErro('')
-    if (!f.nome.trim()) return setErro('Informe o nome do contato.')
-    if (!f.telefone?.trim() && !f.whatsapp?.trim()) return setErro('Informe telefone ou WhatsApp.')
+    if (!f.nome?.trim()) return setErro('Informe o nome do contato.')
     setSalvando(true)
-    const dados: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(f)) dados[k] = typeof v === 'string' ? v.trim() || null : v
-    if (!ehGestao) delete dados.vendedor_id
-    if (lead && dados.vendedor_id === lead.vendedor_id) delete dados.vendedor_id
-    const res = lead
-      ? await supabase.from('leads').update(dados).eq('id', lead.id).select('id').single()
-      : await supabase.from('leads').insert({ ...dados, vendedor_id: ehGestao ? f.vendedor_id : perfil!.id }).select('id').single()
-    setSalvando(false)
-    if (res.error) return setErro(mensagemErro(res.error))
-    aoSalvar(res.data.id)
+    try {
+      const dados: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(f)) dados[k] = typeof v === 'string' ? v.trim() || null : v
+      let id = lead?.id
+      if (lead) {
+        const { error } = await supabase.from('leads').update(dados).eq('id', lead.id)
+        if (error) throw error
+      } else {
+        // Vendedor responsável = quem está cadastrando
+        const { data, error } = await supabase.from('leads').insert({ ...dados, vendedor_id: perfil!.id }).select('id').single()
+        if (error) throw error
+        id = data.id
+      }
+      await salvarMaquinas(id!, maquinas)
+      aoSalvar(id!)
+    } catch (err) {
+      setErro(mensagemErro(err))
+    } finally {
+      setSalvando(false)
+    }
   }
 
-  const Sel = ({ k, opcoes }: { k: keyof Campos; opcoes: string[] }) => (
-    <select className="inp" value={(f[k] as string) ?? ''} onChange={(e) => set(k, e.target.value)}>
+  const rotulo = (texto: string, k: keyof Campos | 'maquinas', obrig = false) => (
+    <span>
+      {texto}{obrig && <b style={{ color: 'var(--vermelho)' }}> *</b>}
+      {QUANDO[k] && <small style={{ color: 'var(--mut)', fontWeight: 400 }}> · {QUANDO[k]}</small>}
+    </span>
+  )
+  const Txt = (k: keyof Campos, tipo = 'text') => <input className="inp" type={tipo} value={f[k] ?? ''} onChange={(e) => set(k, e.target.value)} />
+  const Sel = (k: keyof Campos, opcoes: string[]) => (
+    <select className="inp" value={f[k] ?? ''} onChange={(e) => set(k, e.target.value)}>
       <option value="">Selecione…</option>
       {opcoes.map((o) => <option key={o}>{o}</option>)}
     </select>
-  )
-  const Txt = ({ k, tipo = 'text' }: { k: keyof Campos; tipo?: string }) => (
-    <input className="inp" type={tipo} value={(f[k] as string) ?? ''} onChange={(e) => set(k, e.target.value)} />
   )
 
   return (
@@ -62,7 +90,7 @@ export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; ao
       rodape={
         <>
           <button className="btn" type="button" onClick={aoFechar}>Cancelar</button>
-          <button className="btn pri" form="form-lead" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+          <button className="btn pri" form="form-lead" disabled={salvando || !carregou}>{salvando ? 'Salvando…' : 'Salvar'}</button>
         </>
       }
     >
@@ -70,37 +98,21 @@ export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; ao
         <fieldset>
           <legend>Dados do cliente</legend>
           <div className="form-grid">
-            <label className="campo obrig"><span>Nome do contato</span>{Txt({ k: 'nome' })}</label>
-            <label className="campo"><span>Empresa</span>{Txt({ k: 'empresa' })}</label>
-            <label className="campo"><span>CNPJ</span>{Txt({ k: 'cnpj' })}</label>
-            <label className="campo"><span>Telefone</span>{Txt({ k: 'telefone', tipo: 'tel' })}</label>
-            <label className="campo"><span>WhatsApp</span>{Txt({ k: 'whatsapp', tipo: 'tel' })}</label>
-            <label className="campo"><span>E-mail</span>{Txt({ k: 'email', tipo: 'email' })}</label>
-            <label className="campo"><span>Cidade</span>{Txt({ k: 'cidade' })}</label>
-            <label className="campo"><span>Estado</span>{Sel({ k: 'estado', opcoes: ESTADOS })}</label>
-            <label className="campo"><span>Setor de atuação</span>{Sel({ k: 'setor', opcoes: SETORES })}</label>
+            <label className="campo">{rotulo('Nome do contato', 'nome', true)}{Txt('nome')}</label>
+            <label className="campo">{rotulo('WhatsApp', 'whatsapp')}{Txt('whatsapp', 'tel')}</label>
+            <label className="campo">{rotulo('E-mail', 'email')}{Txt('email', 'email')}</label>
+            <label className="campo">{rotulo('Cidade', 'cidade')}{Txt('cidade')}</label>
+            <label className="campo">{rotulo('Estado', 'estado')}{Sel('estado', ESTADOS)}</label>
+            <label className="campo">{rotulo('Setor de atuação', 'setor')}{Sel('setor', SETORES)}</label>
+            <label className="campo">{rotulo('Origem do lead', 'origem')}{Sel('origem', ORIGENS)}</label>
           </div>
         </fieldset>
         <fieldset>
-          <legend>Origem e interesse</legend>
-          <div className="form-grid">
-            <label className="campo"><span>Origem do lead</span>{Sel({ k: 'origem', opcoes: ORIGENS })}</label>
-            <label className="campo"><span>Interesse</span>{Sel({ k: 'produto_interesse', opcoes: PRODUTOS })}</label>
-            <label className="campo"><span>Máquina (modelo e configuração)</span>{Txt({ k: 'maquina_interesse' })}</label>
-            <label className="campo">
-              <span>Valor estimado (R$)</span>
-              <input className="inp" type="number" min="0" step="100" value={f.valor_estimado ?? ''} onChange={(e) => set('valor_estimado', e.target.value === '' ? null : Number(e.target.value))} />
-            </label>
-            {ehGestao && (
-              <label className="campo obrig">
-                <span>Vendedor responsável</span>
-                <select className="inp" value={f.vendedor_id} onChange={(e) => set('vendedor_id', e.target.value)} required>
-                  {vendedores.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
-                </select>
-              </label>
-            )}
-          </div>
+          <legend>Máquinas e valores</legend>
+          <p className="sub" style={{ margin: '0 0 8px' }}>{rotulo('Adicione uma ou mais máquinas, cada uma com o seu valor', 'maquinas')}</p>
+          {carregou ? <MaquinasEditor linhas={maquinas} mudar={setMaquinas} /> : <div className="sub">Carregando máquinas…</div>}
         </fieldset>
+        {!lead && <p className="sub">Vendedor responsável: <b>{perfil?.nome}</b> (quem está cadastrando).</p>}
         {erro && <div className="erro-box">{erro}</div>}
       </form>
     </Modal>

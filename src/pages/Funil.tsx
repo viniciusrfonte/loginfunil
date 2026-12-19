@@ -37,7 +37,7 @@ function Coluna({ e, leads, arrastando, children }: { e: Etapa; leads: Lead[]; a
           <b>{e.id}. {e.nome}</b>
           <span className="tag">{leads.length}</span>
         </div>
-        <small>Prazo: {e.prazoTexto}{total > 0 ? ` · ${fmtMoeda(total)}` : ''}</small>
+        <small>{e.prazoHoras !== null ? `Alerta: ${e.prazoTexto} parado` : e.prazoTexto}{total > 0 ? ` · ${fmtMoeda(total)}` : ''}</small>
       </div>
       <div className="coluna-corpo">{children}</div>
     </section>

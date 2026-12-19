@@ -11,20 +11,22 @@ export interface Etapa {
   nome: string
   tag: string
   descricao: string
-  /** Prazo máximo na etapa, em horas (corridas). null = sem prazo. */
+  /** Tempo parado na etapa (em horas corridas) a partir do qual o CRM aponta ação. null = sem prazo. */
   prazoHoras: number | null
   prazoTexto: string
+  /** O que o vendedor deve fazer quando o lead passa do prazo. */
+  alerta?: string
   saida?: boolean
   ganho?: boolean
   cor: string
 }
 
 export const ETAPAS: Etapa[] = [
-  { id: 1, nome: 'Sem contato', tag: 'Lead novo', descricao: 'Lead chegou, ninguém falou com ele ainda.', prazoHoras: 2, prazoTexto: '2 horas úteis', cor: '#64748b' },
-  { id: 2, nome: 'Em qualificação', tag: 'Coletando dados', descricao: 'Contato tentado, buscando a conversa e coletando dados básicos.', prazoHoras: 72, prazoTexto: '3 dias (tentativa a cada 4h)', cor: '#0e7490' },
-  { id: 3, nome: 'Em andamento', tag: 'Montando a solução', descricao: 'Lead qualificado, necessidade entendida.', prazoHoras: 168, prazoTexto: '7 dias', cor: '#1d4ed8' },
-  { id: 4, nome: 'Proposta enviada', tag: 'Proposta formal', descricao: 'Cliente recebeu proposta formal.', prazoHoras: 168, prazoTexto: '7 dias', cor: '#7c3aed' },
-  { id: 5, nome: 'Em fechamento', tag: 'Negociando condições', descricao: 'Cliente decidiu comprar e está com solicitação de contrato.', prazoHoras: 360, prazoTexto: '15 dias', cor: '#c2410c' },
+  { id: 1, nome: 'Sem contato', tag: 'Lead novo', descricao: 'Lead chegou, ninguém falou com ele ainda.', prazoHoras: 2, prazoTexto: '2 horas úteis', alerta: 'Fazer o primeiro contato', cor: '#64748b' },
+  { id: 2, nome: 'Em qualificação', tag: 'Coletando dados', descricao: 'Contato tentado, buscando a conversa e coletando dados básicos.', prazoHoras: 24, prazoTexto: '24 horas', alerta: 'Fazer follow-up para qualificar o lead', cor: '#0e7490' },
+  { id: 3, nome: 'Em andamento', tag: 'Montando a solução', descricao: 'Lead qualificado, necessidade entendida.', prazoHoras: 168, prazoTexto: '7 dias', alerta: 'Hora de formalizar uma proposta', cor: '#1d4ed8' },
+  { id: 4, nome: 'Proposta enviada', tag: 'Proposta formal', descricao: 'Cliente recebeu proposta formal.', prazoHoras: 168, prazoTexto: '7 dias', alerta: 'Avançar para fechamento', cor: '#7c3aed' },
+  { id: 5, nome: 'Em fechamento', tag: 'Negociando condições', descricao: 'Cliente decidiu comprar e está com solicitação de contrato.', prazoHoras: 48, prazoTexto: '2 dias', alerta: 'A venda precisa ser efetivada', cor: '#c2410c' },
   { id: 6, nome: 'Máquina vendida', tag: 'Ganho', descricao: 'Pedido fechado e pago (ou financiamento aprovado).', prazoHoras: null, prazoTexto: 'Etapa final', ganho: true, cor: '#15803d' },
   { id: 7, nome: 'Interesse futuro', tag: 'Quer, mas não agora', descricao: 'Quer comprar, mas não agora.', prazoHoras: null, prazoTexto: 'Retorno na data combinada', saida: true, cor: '#a16207' },
   { id: 8, nome: 'Desqualificado', tag: 'Justificativa obrigatória', descricao: 'Negócio encerrado, sempre com uma justificativa.', prazoHoras: null, prazoTexto: 'Etapa final', saida: true, cor: '#b91c1c' },
@@ -40,7 +42,32 @@ export const INTERVALO_TENTATIVAS_HORAS = 4
 
 export const ORIGENS = ['Google', 'Meta Ads', 'Instagram', 'Site', 'Indicação', 'Feiras e eventos', 'Influenciador', 'Outros']
 export const SETORES = ['Marcenaria', 'Móveis planejados', 'Comunicação visual', 'Gráfica', 'Outro']
-export const PRODUTOS = ['Router CNC', 'Laser', 'Outros equipamentos']
+/** Máquinas sugeridas no cadastro (baseado nos catálogos). O vendedor também pode digitar outro nome. */
+export const MAQUINAS = [
+  'RMC 3000 plus', 'RMC 3000 EXPERT', 'RMC 3000 EXPERT START', 'RMC 3000 EXPERT 2S', 'RMC 3000 EXPERT ATC Importada',
+  'RMC 3000 ABSOLUTE', 'RMC 3000 ABSOLUTE ATC', 'RMC PLUS PRO 3000',
+  'RMC 5000 plus', 'RMC 5000 2S plus', 'RMC 5000 2S EXPERT', 'RMC 5000 2S EXPERT START', 'RMC 5000 ABSOLUTE ATC',
+  'RMC 5000 ABSOLUTE 2S ATC', 'RMC 5000 ABSOLUTE 2S', 'RMC PLUS PRO 5000 2S',
+  'RCB 5G', 'RCB 6G', 'RCB 7G', 'RhinoCut 1625 – Mesa de Corte',
+  'RML 1310 – Laser CO2', 'RML 1325 – Laser CO2', 'Fiber Laser', 'RMF 1530 – Fiber Laser', 'RMS 1500 – Solda Laser',
+  'Dobradeira Letra Caixa', 'Dobradeira Letra Caixa TRIM', 'Solda Letra Caixa',
+]
+
+/** Lista de máquinas gravada no lead (leads.maquina_interesse, separada por "; "). */
+export const maquinasDoLead = (texto: string | null | undefined) => (texto ? texto.split('; ').map((m) => m.trim()).filter(Boolean) : [])
+
+export const BOAS_PRATICAS_PRIMEIRO_CONTATO = [
+  'Responda rápido: a velocidade do primeiro contato é o que mais aumenta a chance de conversa.',
+  'Na primeira mensagem, diga seu nome, cite a Rhino e de onde veio o interesse do cliente.',
+  'Enquanto o cliente não responder, tente contato a cada 4 horas, alternando ligação e WhatsApp.',
+  'Registre cada tentativa no CRM, mesmo as sem resposta.',
+  'Converse e anote as respostas das perguntas de qualificação: não é um interrogatório.',
+]
+
+export const ORIENTACOES_VENDA = [
+  'Registre o comprovante de pagamento.',
+  'Envie as orientações e os próximos passos para o cliente.',
+]
 export const ESTADOS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO']
 
 export const JUSTIFICATIVAS: [string, string][] = [
@@ -120,10 +147,17 @@ export function exigeCriterios(de: number, para: number) {
 // ---------------------------------------------------------------------
 //  Critérios para entrar em cada etapa (igual a pendencias_etapa no banco)
 // ---------------------------------------------------------------------
+export interface MaquinaLead {
+  id?: string
+  maquina: string
+  valor: number | null
+}
+
 export interface ContextoLead {
   contatosRealizados: number
   propostas: number
   tarefaFuturaPendente: boolean
+  maquinas: MaquinaLead[]
 }
 
 export interface Requisito {
@@ -133,7 +167,7 @@ export interface Requisito {
   /** Campo do lead que pode ser preenchido direto na janela de movimentação. */
   campo?: { nome: keyof Lead; tipo: 'texto' | 'email' | 'tel' | 'check' | 'select'; opcoes?: string[] }
   /** Ação especial para cumprir o requisito. */
-  acao?: 'registrar_contato' | 'registrar_proposta' | 'agendar_retorno'
+  acao?: 'registrar_contato' | 'registrar_proposta' | 'agendar_retorno' | 'maquinas'
 }
 
 const vazio = (v: unknown) => v === null || v === undefined || String(v).trim() === ''
@@ -141,21 +175,27 @@ const vazio = (v: unknown) => v === null || v === undefined || String(v).trim() 
 export function requisitosEtapa(l: Lead, destino: number, ctx: ContextoLead): Requisito[] {
   switch (destino) {
     case 2:
-      return [{ chave: 'contato', texto: 'Registrar a tentativa de contato (ligação ou WhatsApp)', ok: ctx.contatosRealizados > 0, acao: 'registrar_contato' }]
+      return [
+        { chave: 'whatsapp', texto: 'WhatsApp', ok: !vazio(l.whatsapp) || !vazio(l.telefone), campo: { nome: 'whatsapp', tipo: 'tel' } },
+      ]
     case 3:
       return [
         { chave: 'nome', texto: 'Nome do contato', ok: !vazio(l.nome), campo: { nome: 'nome', tipo: 'texto' } },
-        { chave: 'telefone', texto: 'Telefone', ok: !vazio(l.telefone) || !vazio(l.whatsapp), campo: { nome: 'telefone', tipo: 'tel' } },
         { chave: 'setor', texto: 'Setor de atuação', ok: !vazio(l.setor), campo: { nome: 'setor', tipo: 'select', opcoes: SETORES } },
-        { chave: 'origem', texto: 'Fonte do lead', ok: !vazio(l.origem), campo: { nome: 'origem', tipo: 'select', opcoes: ORIGENS } },
+        { chave: 'origem', texto: 'Origem do lead', ok: !vazio(l.origem), campo: { nome: 'origem', tipo: 'select', opcoes: ORIGENS } },
         { chave: 'necessidade', texto: 'Necessidade real de máquina confirmada (sabe para que vai usar)', ok: !!l.necessidade_confirmada, campo: { nome: 'necessidade_confirmada', tipo: 'check' } },
       ]
     case 4:
       return [
-        { chave: 'maquina', texto: 'Máquina de interesse (modelo e configuração)', ok: !vazio(l.maquina_interesse), campo: { nome: 'maquina_interesse', tipo: 'texto' } },
-        { chave: 'email', texto: 'E-mail do lead', ok: !vazio(l.email), campo: { nome: 'email', tipo: 'email' } },
-        { chave: 'pediu', texto: 'Cliente pediu proposta', ok: !!l.cliente_pediu_proposta, campo: { nome: 'cliente_pediu_proposta', tipo: 'check' } },
-        { chave: 'proposta', texto: 'Proposta formal registrada (produto e valor)', ok: ctx.propostas > 0, acao: 'registrar_proposta' },
+        { chave: 'email', texto: 'E-mail', ok: !vazio(l.email), campo: { nome: 'email', tipo: 'email' } },
+        { chave: 'cidade', texto: 'Cidade', ok: !vazio(l.cidade), campo: { nome: 'cidade', tipo: 'texto' } },
+        { chave: 'estado', texto: 'Estado', ok: !vazio(l.estado), campo: { nome: 'estado', tipo: 'select', opcoes: ESTADOS } },
+        {
+          chave: 'maquinas',
+          texto: 'Máquina(s) e valor de cada uma',
+          ok: ctx.maquinas.length > 0 && ctx.maquinas.every((m) => !vazio(m.maquina) && Number(m.valor) > 0),
+          acao: 'maquinas',
+        },
       ]
     case 5:
       return [
@@ -164,8 +204,6 @@ export function requisitosEtapa(l: Lead, destino: number, ctx: ContextoLead): Re
       ]
     case 6:
       return [
-        { chave: 'cidade', texto: 'Cidade', ok: !vazio(l.cidade), campo: { nome: 'cidade', tipo: 'texto' } },
-        { chave: 'estado', texto: 'Estado', ok: !vazio(l.estado), campo: { nome: 'estado', tipo: 'select', opcoes: ESTADOS } },
         { chave: 'pedido', texto: 'Pedido assinado', ok: !!l.pedido_assinado, campo: { nome: 'pedido_assinado', tipo: 'check' } },
         { chave: 'pagamento', texto: 'Entrada paga ou financiamento aprovado', ok: !!l.pagamento_confirmado, campo: { nome: 'pagamento_confirmado', tipo: 'check' } },
       ]

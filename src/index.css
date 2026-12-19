@@ -201,3 +201,13 @@ table.tabela { width: 100%; border-collapse: collapse; }
   .dados { grid-template-columns: 110px minmax(0,1fr); }
   .filtros .inp { flex: 1 1 140px; }
 }
+
+/* ---------- Treinamento e material de apoio ---------- */
+.btn-treinamento { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 14px 16px; padding: 9px 12px; border-radius: 8px; background: var(--amarelo); color: var(--verde); font-weight: 700; }
+.btn-treinamento:hover { filter: brightness(1.05); text-decoration: none; }
+.topo-mobile .btn-treinamento { margin: 0 0 0 auto; padding: 6px 10px; font-size: 13px; }
+.material-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.material-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 8px; color: var(--texto); background: #fff; }
+.material-item:hover { border-color: var(--verde-2); background: #f6faf8; text-decoration: none; }
+.material-item span { flex: 1; font-weight: 500; }
+.material-seta { color: var(--mut); flex-shrink: 0; }

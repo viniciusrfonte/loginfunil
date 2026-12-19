@@ -38,8 +38,8 @@ export default function Leads() {
     exportarExcel(`leads-rhino-${new Date().toISOString().slice(0, 10)}`, [{
       nome: 'Leads',
       linhas: filtrados.map((l) => ({
-        Nome: l.nome, Empresa: l.empresa, CNPJ: l.cnpj, Telefone: l.telefone, WhatsApp: l.whatsapp, 'E-mail': l.email, Cidade: l.cidade, Estado: l.estado,
-        Setor: l.setor, Origem: l.origem, Interesse: l.produto_interesse, Máquina: l.maquina_interesse, 'Valor estimado': l.valor_estimado,
+        Nome: l.nome, Empresa: l.empresa, WhatsApp: l.whatsapp || l.telefone, 'E-mail': l.email, Cidade: l.cidade, Estado: l.estado,
+        Setor: l.setor, Origem: l.origem, Máquinas: l.maquina_interesse, 'Valor total': l.valor_estimado,
         Etapa: etapa(l.etapa).nome, Vendedor: nomeUsuario(l.vendedor_id), Classificação: l.classificacao ? CLASSIFICACOES[l.classificacao].label : '',
         Entrada: fmtData(l.created_at), 'Último contato': fmtDataHora(l.ultimo_contato), 'Próxima atividade': fmtDataHora(proximas.get(l.id)?.agendada_para),
         'Motivo de perda': l.justificativa_perda, 'Motivo da espera': l.motivo_espera,
@@ -68,7 +68,7 @@ export default function Leads() {
           <div className="tabela-wrap">
             <table className="tabela">
               <thead>
-                <tr><th>Cliente</th><th>Telefone</th><th>Etapa</th><th>Interesse</th><th className="num">Valor</th><th>Vendedor</th><th>Entrada</th><th>Próxima atividade</th><th></th></tr>
+                <tr><th>Cliente</th><th>Telefone</th><th>Etapa</th><th>Máquinas</th><th className="num">Valor</th><th>Vendedor</th><th>Entrada</th><th>Próxima atividade</th><th></th></tr>
               </thead>
               <tbody>
                 {pag.map((l) => {
@@ -80,14 +80,14 @@ export default function Leads() {
                       <td><b>{l.nome}</b><div className="sub" style={{ marginTop: 0 }}>{l.empresa}</div></td>
                       <td>{l.whatsapp || l.telefone || '—'}</td>
                       <td><span className="tag"><span className="ponto" style={{ background: e.cor }} />{e.nome}</span></td>
-                      <td>{l.produto_interesse || '—'}</td>
+                      <td>{l.maquina_interesse ? l.maquina_interesse.split('; ').join(', ') : '—'}</td>
                       <td className="num">{fmtMoeda(l.valor_estimado)}</td>
                       <td>{nomeUsuario(l.vendedor_id)}</td>
                       <td>{fmtData(l.created_at)}</td>
                       <td style={a.followupVencido ? { color: 'var(--vermelho)', fontWeight: 600 } : undefined}>{p ? fmtDataHora(p.agendada_para) : '—'}</td>
                       <td>
                         {a.followupVencido && <span className="tag vermelho">Vencido</span>}
-                        {a.parado && <span className="tag laranja">Prazo</span>}
+                        {a.parado && <span className="tag laranja">{etapa(l.etapa).alerta}</span>}
                         {!a.followupVencido && a.semProximaAtividade && <span className="tag amarelo">Sem tarefa</span>}
                       </td>
                     </tr>

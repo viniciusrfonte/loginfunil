@@ -3,7 +3,7 @@ import { Download } from 'lucide-react'
 import Filtros, { aplicarFiltros, type ValoresFiltro } from '../components/Filtros'
 import { useAuth } from '../lib/auth'
 import { carregarHistorico, carregarLeads } from '../lib/data'
-import { ETAPAS, JUSTIFICATIVAS, prazoEstourado } from '../lib/funil'
+import { ETAPAS, JUSTIFICATIVAS, maquinasDoLead, prazoEstourado } from '../lib/funil'
 import { fmtMoeda, fmtPct } from '../lib/format'
 import { exportarExcel } from '../lib/excel'
 import { mensagemErro } from '../lib/supabase'
@@ -67,6 +67,15 @@ export default function Relatorios() {
       }).sort((a, b) => (b.Leads as number) - (a.Leads as number))
     }
 
+    const porMaquina: Linha[] = (() => {
+      const m = new Map<string, Lead[]>()
+      for (const l of ls) for (const q of maquinasDoLead(l.maquina_interesse)) m.set(q, [...(m.get(q) ?? []), l])
+      return [...m.entries()].map(([k, d]) => {
+        const g = d.filter((l) => l.etapa === 6)
+        return { Máquina: k, Leads: d.length, Vendas: g.length, Conversão: conv(g.length, d.length) }
+      }).sort((a, b) => (b.Leads as number) - (a.Leads as number))
+    })()
+
     const meses = new Map<string, { leads: number; vendas: number; valor: number }>()
     const chaveMes = (d: string) => d.slice(0, 7)
     for (const l of ls) {
@@ -87,7 +96,7 @@ export default function Relatorios() {
     const parados: Linha[] = ETAPAS.filter((e) => e.prazoHoras !== null).map((e) => {
       const d = ls.filter((l) => l.etapa === e.id)
       const p = d.filter((l) => prazoEstourado(l))
-      return { Etapa: e.nome, 'Prazo máximo': e.prazoTexto, 'Negócios na etapa': d.length, 'Parados além do prazo': p.length, 'Valor parado': p.reduce((s, l) => s + Number(l.valor_estimado || 0), 0) }
+      return { Etapa: e.nome, 'Alerta após': e.prazoTexto, 'Ação esperada': e.alerta ?? '', 'Negócios na etapa': d.length, 'Parados além do prazo': p.length, 'Valor parado': p.reduce((s, l) => s + Number(l.valor_estimado || 0), 0) }
     })
 
     const lista: Relatorio[] = [
@@ -95,10 +104,10 @@ export default function Relatorios() {
       { id: 'etapas', titulo: 'Conversão entre as etapas do funil', colunas: ['Passagem', 'Chegaram na anterior', 'Avançaram', 'Conversão'], linhas: etapasConv, formatos: { Conversão: 'pct' } },
       { id: 'tempo', titulo: 'Tempo médio de fechamento', colunas: ['Vendas', 'Tempo médio de fechamento'], linhas: [{ Vendas: ganhos.length, 'Tempo médio de fechamento': tempoMedio(ganhos) }], formatos: { 'Tempo médio de fechamento': 'dias' } },
       { id: 'perda', titulo: 'Motivos de perda', colunas: ['Motivo', 'Quantidade', '% das perdas'], linhas: motivos, formatos: { '% das perdas': 'pct' } },
-      { id: 'prod', titulo: 'Produtos mais procurados', colunas: ['Produto', 'Leads', 'Vendas', 'Conversão', 'Valor vendido'], linhas: agrupa((l) => l.produto_interesse || 'Não informado', 'Produto'), formatos: { Conversão: 'pct', 'Valor vendido': 'moeda' } },
+      { id: 'prod', titulo: 'Máquinas mais procuradas', colunas: ['Máquina', 'Leads', 'Vendas', 'Conversão'], linhas: porMaquina, formatos: { Conversão: 'pct' } },
       { id: 'orig', titulo: 'Origem dos leads e conversão', colunas: ['Origem', 'Leads', 'Vendas', 'Conversão', 'Valor vendido'], linhas: agrupa((l) => l.origem || 'Não informada', 'Origem').sort((a, b) => (b.Conversão as number) - (a.Conversão as number)), formatos: { Conversão: 'pct', 'Valor vendido': 'moeda' } },
       { id: 'mes', titulo: 'Desempenho por período (mês)', colunas: ['Mês', 'Leads recebidos', 'Vendas fechadas', 'Valor vendido'], linhas: periodo, formatos: { 'Valor vendido': 'moeda' } },
-      { id: 'parados', titulo: 'Oportunidades paradas em cada etapa', colunas: ['Etapa', 'Prazo máximo', 'Negócios na etapa', 'Parados além do prazo', 'Valor parado'], linhas: parados, formatos: { 'Valor parado': 'moeda' } },
+      { id: 'parados', titulo: 'Oportunidades paradas em cada etapa', colunas: ['Etapa', 'Alerta após', 'Ação esperada', 'Negócios na etapa', 'Parados além do prazo', 'Valor parado'], linhas: parados, formatos: { 'Valor parado': 'moeda' } },
     ]
     return lista
   }, [leads, hist, filtros, usuarios])

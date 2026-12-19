@@ -3,9 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarPlus, Check, FilePlus2, MessageCircle, MessageSquarePlus, Pencil, Phone, Repeat, Trash2 } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { useAuth, useNomeUsuario } from '../lib/auth'
-import { alertasDoLead, proximasPorLead } from '../lib/data'
+import { alertasDoLead, carregarMaquinas, proximasPorLead } from '../lib/data'
 import {
-  CLASSIFICACOES, destinosPermitidos, ETAPAS, etapa, PERGUNTAS_ANDAMENTO, PERGUNTAS_QUALIFICACAO, SINAIS_QUENTES, TIPOS_ATIVIDADE, type Pergunta,
+  CLASSIFICACOES, destinosPermitidos, ETAPAS, etapa, type MaquinaLead, PERGUNTAS_ANDAMENTO, PERGUNTAS_QUALIFICACAO, SINAIS_QUENTES, TIPOS_ATIVIDADE, type Pergunta,
 } from '../lib/funil'
 import { fmtData, fmtDataHora, fmtMoeda, linkWhatsApp, tempoRelativo } from '../lib/format'
 import type { Alteracao, Atividade, HistoricoEtapa, Lead, Proposta } from '../lib/types'
@@ -18,7 +18,7 @@ import Modal from '../components/Modal'
 
 const NOMES_CAMPOS: Record<string, string> = {
   nome: 'Nome', empresa: 'Empresa', cnpj: 'CNPJ', telefone: 'Telefone', whatsapp: 'WhatsApp', email: 'E-mail', cidade: 'Cidade', estado: 'Estado',
-  setor: 'Setor', origem: 'Origem', produto_interesse: 'Interesse', maquina_interesse: 'Máquina', valor_estimado: 'Valor', etapa: 'Etapa',
+  setor: 'Setor', origem: 'Origem', produto_interesse: 'Interesse', maquina_interesse: 'Máquinas', valor_estimado: 'Valor total', etapa: 'Etapa',
   vendedor_id: 'Vendedor', necessidade_confirmada: 'Necessidade confirmada', uso_maquina: 'Uso da máquina', respostas: 'Respostas',
   sinais_quentes: 'Sinais de lead quente', classificacao: 'Classificação', cliente_pediu_proposta: 'Pediu proposta', decidiu_compra: 'Decidiu compra',
   dados_contrato_solicitados: 'Dados de contrato solicitados', pedido_assinado: 'Pedido assinado', pagamento_confirmado: 'Pagamento/financiamento',
@@ -37,17 +37,19 @@ export default function LeadFicha() {
   const [propostas, setPropostas] = useState<Proposta[]>([])
   const [historico, setHistorico] = useState<HistoricoEtapa[]>([])
   const [alteracoes, setAlteracoes] = useState<Alteracao[]>([])
+  const [maquinas, setMaquinas] = useState<MaquinaLead[]>([])
   const [erro, setErro] = useState('')
   const [aba, setAba] = useState<Aba>('resumo')
   const [modal, setModal] = useState<null | 'editar' | 'registrar' | 'agendar' | 'proposta' | 'transferir' | { mover: number } | { concluir: Atividade }>(null)
 
   const carregar = useCallback(async () => {
-    const [l, a, p, h, al] = await Promise.all([
+    const [l, a, p, h, al, mq] = await Promise.all([
       supabase.from('leads').select('*').eq('id', id!).maybeSingle(),
       supabase.from('atividades').select('*').eq('lead_id', id!).order('created_at', { ascending: false }),
       supabase.from('propostas').select('*').eq('lead_id', id!).order('enviada_em', { ascending: false }),
       supabase.from('historico_etapas').select('*').eq('lead_id', id!).order('created_at', { ascending: false }),
       supabase.from('lead_alteracoes').select('*').eq('lead_id', id!).order('created_at', { ascending: false }),
+      carregarMaquinas(id!).catch(() => [] as MaquinaLead[]),
     ])
     if (l.error) return setErro(mensagemErro(l.error))
     if (!l.data) return setErro('Lead não encontrado ou sem permissão de acesso.')
@@ -56,6 +58,7 @@ export default function LeadFicha() {
     setPropostas((p.data ?? []) as Proposta[])
     setHistorico((h.data ?? []) as HistoricoEtapa[])
     setAlteracoes((al.data ?? []) as Alteracao[])
+    setMaquinas(mq)
   }, [id])
 
   useEffect(() => { carregar() }, [carregar])
@@ -110,8 +113,8 @@ export default function LeadFicha() {
           ))}
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
-          <span className="sub" style={{ marginTop: 0 }}>Nesta etapa {tempoRelativo(lead.etapa_desde)} · prazo {e.prazoTexto}</span>
-          {al.parado && <span className="tag laranja">Prazo da etapa estourado</span>}
+          <span className="sub" style={{ marginTop: 0 }}>Nesta etapa {tempoRelativo(lead.etapa_desde)}{e.prazoHoras !== null ? ` · alerta após ${e.prazoTexto} parado` : ''}</span>
+          {al.parado && <span className="tag laranja"><b>Atenção:</b>&nbsp;{e.alerta}</span>}
           {al.followupVencido && <span className="tag vermelho">Follow-up vencido</span>}
           {al.semProximaAtividade && <span className="tag amarelo">Sem próxima atividade</span>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -137,31 +140,35 @@ export default function LeadFicha() {
             <div className="grid g2">
               <dl className="dados">
                 <dt>Contato</dt><dd>{lead.nome}</dd>
-                <dt>Empresa</dt><dd>{lead.empresa || '—'}</dd>
-                <dt>CNPJ</dt><dd>{lead.cnpj || '—'}</dd>
-                <dt>Telefone</dt><dd>{lead.telefone || '—'}</dd>
-                <dt>WhatsApp</dt><dd>{lead.whatsapp || '—'}</dd>
+                <dt>WhatsApp</dt><dd>{lead.whatsapp || lead.telefone || '—'}</dd>
                 <dt>E-mail</dt><dd>{lead.email ? <a href={`mailto:${lead.email}`}>{lead.email}</a> : '—'}</dd>
                 <dt>Cidade/UF</dt><dd>{[lead.cidade, lead.estado].filter(Boolean).join(' / ') || '—'}</dd>
                 <dt>Setor</dt><dd>{lead.setor || '—'}</dd>
+                <dt>Origem</dt><dd>{lead.origem || '—'}</dd>
+                {lead.empresa && <><dt>Empresa</dt><dd>{lead.empresa}</dd></>}
               </dl>
               <dl className="dados">
-                <dt>Origem</dt><dd>{lead.origem || '—'}</dd>
-                <dt>Interesse</dt><dd>{lead.produto_interesse || '—'}</dd>
-                <dt>Máquina</dt><dd>{lead.maquina_interesse || '—'}</dd>
-                <dt>Valor</dt><dd><b>{fmtMoeda(lead.valor_estimado)}</b></dd>
                 <dt>Vendedor</dt><dd>{nomeUsuario(lead.vendedor_id)}</dd>
                 <dt>Classificação</dt><dd>{lead.classificacao ? <span className="tag" style={{ color: CLASSIFICACOES[lead.classificacao].cor }}>{CLASSIFICACOES[lead.classificacao].label}</span> : '—'}</dd>
                 <dt>Entrada</dt><dd>{fmtDataHora(lead.created_at)}</dd>
                 <dt>Último contato</dt><dd>{fmtDataHora(lead.ultimo_contato)}</dd>
+                <dt>Valor total</dt><dd><b>{fmtMoeda(lead.valor_estimado)}</b></dd>
               </dl>
+              <div style={{ gridColumn: '1/-1' }}>
+                <h3 style={{ marginBottom: 8 }}>Máquinas</h3>
+                {maquinas.length === 0 ? <div className="sub">Nenhuma máquina adicionada. Use “Editar” para incluir.</div> : (
+                  <table className="tabela">
+                    <thead><tr><th>Máquina</th><th className="num">Valor</th></tr></thead>
+                    <tbody>{maquinas.map((m) => <tr key={m.id}><td>{m.maquina}</td><td className="num">{fmtMoeda(m.valor)}</td></tr>)}</tbody>
+                  </table>
+                )}
+              </div>
               {lead.etapa === 7 && <div className="aviso-box larga" style={{ gridColumn: '1/-1' }}><b>Motivo da espera:</b> {lead.motivo_espera}</div>}
               {lead.etapa === 8 && <div className="erro-box" style={{ gridColumn: '1/-1' }}><b>Motivo de perda:</b> {lead.justificativa_perda}{lead.anotacao_perda ? ` · ${lead.anotacao_perda}` : ''}</div>}
               <div style={{ gridColumn: '1/-1' }}>
                 <h3 style={{ marginBottom: 8 }}>Proposta e fechamento</h3>
                 <div className="grid g2">
                   {([
-                    ['cliente_pediu_proposta', 'Cliente pediu proposta'],
                     ['decidiu_compra', 'Cliente decidiu pela compra'],
                     ['dados_contrato_solicitados', 'Dados para contrato solicitados'],
                     ['pedido_assinado', 'Pedido assinado'],

@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CheckCircle2, XCircle } from 'lucide-react'
+import { CheckCircle2, PartyPopper, XCircle } from 'lucide-react'
 import Modal from './Modal'
+import MaquinasEditor from './MaquinasEditor'
 import { supabase, mensagemErro } from '../lib/supabase'
-import { contextoDoLead } from '../lib/data'
-import { etapa, exigeCriterios, JUSTIFICATIVAS, movimentoPermitido, requisitosEtapa, SINAIS_FUTURO, type ContextoLead } from '../lib/funil'
+import { contextoDoLead, salvarMaquinas } from '../lib/data'
+import {
+  BOAS_PRATICAS_PRIMEIRO_CONTATO, etapa, exigeCriterios, JUSTIFICATIVAS, movimentoPermitido, ORIENTACOES_VENDA, requisitosEtapa, SINAIS_FUTURO,
+  type ContextoLead, type MaquinaLead,
+} from '../lib/funil'
 import { paraInputDataHora } from '../lib/format'
 import type { Lead } from '../lib/types'
 
@@ -14,40 +18,42 @@ import type { Lead } from '../lib/types'
 export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead: Lead; destino: number; aoFechar: () => void; aoMover: () => void }) {
   const [ctx, setCtx] = useState<ContextoLead | null>(null)
   const [campos, setCampos] = useState<Partial<Lead>>({})
+  const [maquinas, setMaquinas] = useState<MaquinaLead[]>([])
   const [anotacaoPerda, setAnotacaoPerda] = useState('')
-  // ações embutidas
-  const [contato, setContato] = useState({ tipo: 'ligacao', descricao: '' })
-  const [proposta, setProposta] = useState({ produto: lead.maquina_interesse ?? '', valor: lead.valor_estimado ? String(lead.valor_estimado) : '' })
   const em30 = new Date(Date.now() + 30 * 86400000)
   em30.setHours(9, 0, 0, 0)
   const [retorno, setRetorno] = useState({ quando: paraInputDataHora(em30), descricao: 'Retomar contato (Interesse futuro)' })
   const amanha = new Date(Date.now() + 86400000)
   amanha.setHours(9, 0, 0, 0)
-  const [prox, setProx] = useState({ ativo: destino >= 2 && destino <= 5, quando: paraInputDataHora(amanha), descricao: '' })
+  const ofereceAgendar = destino === 4 || destino === 5
+  const [prox, setProx] = useState({ ativo: ofereceAgendar, quando: paraInputDataHora(amanha), descricao: '' })
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [vendaConcluida, setVendaConcluida] = useState(false)
 
   const permitido = movimentoPermitido(lead, destino)
   const validar = exigeCriterios(lead.etapa, destino)
+  const primeiroContato = lead.etapa === 1 && destino === 2
 
   useEffect(() => {
-    contextoDoLead(lead.id).then(setCtx)
+    contextoDoLead(lead.id).then((c) => {
+      setCtx(c)
+      setMaquinas(c.maquinas.length ? c.maquinas : [{ maquina: '', valor: null }])
+    }).catch((e) => setErro(mensagemErro(e)))
   }, [lead.id])
 
   const leadVirtual = useMemo(() => ({ ...lead, ...campos }) as Lead, [lead, campos])
 
-  // Requisitos considerando o que foi preenchido nesta janela
   const reqs = useMemo(() => {
     if (!ctx || !validar) return []
-    const c: ContextoLead = {
-      contatosRealizados: ctx.contatosRealizados + (contato.descricao.trim() ? 1 : 0),
-      propostas: ctx.propostas + (proposta.produto.trim() && proposta.valor !== '' ? 1 : 0),
+    const virtual: ContextoLead = {
+      ...ctx,
+      maquinas: maquinas.filter((m) => m.maquina.trim()),
       tarefaFuturaPendente: ctx.tarefaFuturaPendente || !!retorno.quando,
     }
-    // A ação de contato/proposta só conta se o requisito ainda não estava cumprido
     const base = requisitosEtapa(leadVirtual, destino, ctx)
-    return requisitosEtapa(leadVirtual, destino, c).map((r) => ({ ...r, jaOk: base.find((b) => b.chave === r.chave)?.ok }))
-  }, [ctx, validar, leadVirtual, destino, contato, proposta, retorno])
+    return requisitosEtapa(leadVirtual, destino, virtual).map((r) => ({ ...r, jaOk: base.find((b) => b.chave === r.chave)?.ok }))
+  }, [ctx, validar, leadVirtual, destino, maquinas, retorno])
 
   const faltando = reqs.filter((r) => !r.ok)
   const e = etapa(destino)
@@ -56,29 +62,21 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
     setErro('')
     setSalvando(true)
     try {
-      const extra: Partial<Lead> = {}
       const pend = reqs.filter((r) => !r.jaOk)
-      if (pend.some((r) => r.acao === 'registrar_contato') && contato.descricao.trim()) {
-        const { error } = await supabase.from('atividades').insert({ lead_id: lead.id, tipo: contato.tipo, descricao: contato.descricao.trim(), concluida_em: new Date().toISOString() })
-        if (error) throw error
-      }
-      if (pend.some((r) => r.acao === 'registrar_proposta') && proposta.produto.trim() && proposta.valor !== '') {
-        const { error } = await supabase.from('propostas').insert({ lead_id: lead.id, produto: proposta.produto.trim(), valor: Number(proposta.valor) })
-        if (error) throw error
-        extra.valor_estimado = Number(proposta.valor)
-      }
+      if (pend.some((r) => r.acao === 'maquinas')) await salvarMaquinas(lead.id, maquinas)
       if (pend.some((r) => r.acao === 'agendar_retorno')) {
         const { error } = await supabase.from('atividades').insert({ lead_id: lead.id, tipo: 'tarefa', descricao: retorno.descricao, agendada_para: new Date(retorno.quando).toISOString() })
         if (error) throw error
       }
-      const dados: Partial<Lead> = { ...campos, ...extra, etapa: destino }
+      const dados: Partial<Lead> = { ...campos, etapa: destino }
       if (destino === 8) dados.anotacao_perda = anotacaoPerda.trim() || null
       const { error } = await supabase.from('leads').update(dados).eq('id', lead.id)
       if (error) throw error
-      if (prox.ativo && destino >= 2 && destino <= 5) {
+      if (prox.ativo && ofereceAgendar) {
         await supabase.from('atividades').insert({ lead_id: lead.id, tipo: 'ligacao', descricao: prox.descricao.trim() || `Próximo contato (${e.nome})`, agendada_para: new Date(prox.quando).toISOString() })
       }
-      aoMover()
+      if (destino === 6) setVendaConcluida(true)
+      else aoMover()
     } catch (err) {
       setErro(mensagemErro(err))
       contextoDoLead(lead.id).then(setCtx)
@@ -89,6 +87,58 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
 
   const setCampo = (k: keyof Lead, v: unknown) => setCampos((c) => ({ ...c, [k]: v }))
 
+  // ----- Venda confirmada: janela de orientação -----
+  if (vendaConcluida) {
+    return (
+      <Modal titulo={<span style={{ color: 'var(--verde)' }}><PartyPopper size={20} style={{ verticalAlign: -3 }} /> Venda confirmada!</span>} aoFechar={aoMover} rodape={<button className="btn pri" onClick={aoMover}>Entendi</button>}>
+        <div className="grid">
+          <p style={{ margin: 0 }}>Parabéns pela venda de <b>{lead.nome}</b>. O negócio foi marcado como ganho.</p>
+          <div className="ok-box">
+            <b>O que fazer agora:</b>
+            <ol style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
+              {ORIENTACOES_VENDA.map((o) => <li key={o}>{o}</li>)}
+            </ol>
+          </div>
+          <p className="sub" style={{ margin: 0 }}>Dica: registre essas ações na ficha do cliente em “Registrar contato”, para ficarem no histórico.</p>
+        </div>
+      </Modal>
+    )
+  }
+
+  // ----- Sem contato → Em qualificação: lembrete de boas práticas -----
+  if (primeiroContato && permitido) {
+    const req = reqs[0]
+    return (
+      <Modal
+        titulo={<>Mover para <span style={{ color: e.cor }}>{e.nome}</span></>}
+        aoFechar={aoFechar}
+        rodape={
+          <>
+            <button className="btn" onClick={aoFechar}>Cancelar</button>
+            <button className="btn pri" onClick={confirmar} disabled={!ctx || faltando.length > 0 || salvando}>{salvando ? 'Movendo…' : 'ESTOU CIENTE'}</button>
+          </>
+        }
+      >
+        <div className="grid">
+          <div className="aviso-box">
+            <b>Boas práticas para qualificar o lead</b>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
+              {BOAS_PRATICAS_PRIMEIRO_CONTATO.map((b) => <li key={b}>{b}</li>)}
+            </ul>
+          </div>
+          {ctx && req && !req.ok && (
+            <label className="campo">
+              <span>WhatsApp do cliente (obrigatório em Qualificação)</span>
+              <input className="inp" type="tel" value={(leadVirtual.whatsapp as string) ?? ''} onChange={(ev) => setCampo('whatsapp', ev.target.value)} />
+            </label>
+          )}
+          {ctx && req?.ok && !campos.whatsapp && <div className="sub" style={{ margin: 0 }}>WhatsApp: {lead.whatsapp || lead.telefone}</div>}
+          {erro && <div className="erro-box">{erro}</div>}
+        </div>
+      </Modal>
+    )
+  }
+
   return (
     <Modal
       titulo={<>Mover para <span style={{ color: e.cor }}>{e.nome}</span></>}
@@ -97,7 +147,7 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
         <>
           <button className="btn" onClick={aoFechar}>Cancelar</button>
           <button className="btn pri" onClick={confirmar} disabled={!permitido || !ctx || faltando.length > 0 || salvando}>
-            {salvando ? 'Movendo…' : 'Confirmar movimentação'}
+            {salvando ? 'Movendo…' : destino === 6 ? 'Confirmar venda' : 'Confirmar movimentação'}
           </button>
         </>
       }
@@ -107,7 +157,7 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
           Pelo Funil Padrão, de <b>{etapa(lead.etapa).nome}</b> não é possível ir para <b>{e.nome}</b>. Não pule etapas: o negócio avança uma etapa por vez.
         </div>
       ) : !ctx ? (
-        <div className="carregando">Conferindo critérios…</div>
+        <div className="carregando">{erro || 'Conferindo critérios…'}</div>
       ) : (
         <div className="grid">
           <p className="sub" style={{ margin: 0 }}>{e.descricao}</p>
@@ -137,19 +187,9 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
                       )}
                     </div>
                   )}
-                  {!r.jaOk && r.acao === 'registrar_contato' && (
-                    <div className="form-grid" style={{ margin: '0 0 8px 26px' }}>
-                      <select className="inp" value={contato.tipo} onChange={(ev) => setContato({ ...contato, tipo: ev.target.value })}>
-                        <option value="ligacao">Ligação</option>
-                        <option value="whatsapp">WhatsApp</option>
-                      </select>
-                      <input className="inp" placeholder="O que aconteceu? (ex.: não atendeu)" value={contato.descricao} onChange={(ev) => setContato({ ...contato, descricao: ev.target.value })} />
-                    </div>
-                  )}
-                  {!r.jaOk && r.acao === 'registrar_proposta' && (
-                    <div className="form-grid" style={{ margin: '0 0 8px 26px' }}>
-                      <input className="inp" placeholder="Produto" value={proposta.produto} onChange={(ev) => setProposta({ ...proposta, produto: ev.target.value })} />
-                      <input className="inp" type="number" min="0" placeholder="Valor (R$)" value={proposta.valor} onChange={(ev) => setProposta({ ...proposta, valor: ev.target.value })} />
+                  {!r.jaOk && r.acao === 'maquinas' && (
+                    <div style={{ margin: '0 0 8px 26px' }}>
+                      <MaquinasEditor linhas={maquinas} mudar={setMaquinas} />
                     </div>
                   )}
                   {!r.jaOk && r.acao === 'agendar_retorno' && (
@@ -183,7 +223,7 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
           )}
           {destino === 7 && <p className="sub" style={{ margin: 0 }}>Sinais de Interesse futuro: {SINAIS_FUTURO.join(' · ')}. Não use esta etapa para quem não responde.</p>}
 
-          {destino >= 2 && destino <= 5 && (
+          {ofereceAgendar && (
             <div className="card card-pad" style={{ background: '#fafcfb' }}>
               <label className="check">
                 <input type="checkbox" checked={prox.ativo} onChange={(ev) => setProx({ ...prox, ativo: ev.target.checked })} />

@@ -57,7 +57,7 @@ export default function Agenda() {
     ['proximos', 'Próximos 7 dias', false],
     ['sem_contato', 'Sem primeiro atendimento', true],
     ['sem_tarefa', 'Sem próxima atividade', true],
-    ['parados', 'Parados além do prazo', true],
+    ['parados', 'Precisam de ação', true],
   ]
 
   const linhaTarefa = (t: Atividade) => {
@@ -86,7 +86,7 @@ export default function Agenda() {
       <tr key={l.id} className="clica" onClick={() => nav(`/leads/${l.id}`)}>
         <td><b>{l.nome}</b><div className="sub" style={{ marginTop: 0 }}>{l.empresa}</div></td>
         <td>{l.whatsapp || l.telefone || '—'}</td>
-        <td>{etapa(l.etapa).nome}<div className="sub" style={{ marginTop: 0 }}>na etapa {tempoRelativo(l.etapa_desde)} · prazo {etapa(l.etapa).prazoTexto}</div></td>
+        <td>{etapa(l.etapa).nome}<div className="sub" style={{ marginTop: 0 }}>na etapa {tempoRelativo(l.etapa_desde)}</div>{alertasDoLead(l, p).parado && <span className="tag laranja" style={{ marginTop: 4 }}>{etapa(l.etapa).alerta}</span>}</td>
         <td>{tempoRelativo(l.ultimo_contato)}</td>
         <td>{p ? fmtDataHora(p.agendada_para) : '—'}</td>
         {ehGestao && <td>{nomeUsuario(l.vendedor_id)}</td>}

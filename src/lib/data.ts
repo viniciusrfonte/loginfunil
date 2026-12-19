@@ -1,6 +1,6 @@
 import { supabase, buscarTodos } from './supabase'
 import type { Atividade, HistoricoEtapa, Lead, Proposta } from './types'
-import { prazoEstourado, TIPOS_CONTATO } from './funil'
+import { prazoEstourado, TIPOS_CONTATO, type MaquinaLead } from './funil'
 
 export async function carregarLeads() {
   return buscarTodos<Lead>((de, ate) => supabase.from('leads').select('*').order('created_at', { ascending: false }).range(de, ate))
@@ -20,16 +20,49 @@ export async function carregarHistorico() {
   return buscarTodos<HistoricoEtapa>((de, ate) => supabase.from('historico_etapas').select('*').order('created_at').range(de, ate))
 }
 
+export async function carregarMaquinas(leadId: string): Promise<MaquinaLead[]> {
+  const { data, error } = await supabase.from('lead_maquinas').select('id, maquina, valor').eq('lead_id', leadId).order('created_at')
+  if (error) throw new Error(error.message)
+  return (data ?? []).map((m) => ({ id: m.id, maquina: m.maquina, valor: m.valor === null ? null : Number(m.valor) }))
+}
+
+/** Grava a lista de máquinas do lead: exclui as removidas, atualiza as alteradas e insere as novas. */
+export async function salvarMaquinas(leadId: string, linhas: MaquinaLead[]) {
+  const atuais = await carregarMaquinas(leadId)
+  const validas = linhas.filter((l) => l.maquina.trim())
+  const manter = new Set(validas.filter((l) => l.id).map((l) => l.id))
+  const remover = atuais.filter((a) => !manter.has(a.id)).map((a) => a.id!)
+  if (remover.length) {
+    const { error } = await supabase.from('lead_maquinas').delete().in('id', remover)
+    if (error) throw error
+  }
+  for (const l of validas) {
+    const dados = { maquina: l.maquina.trim(), valor: l.valor === null || Number.isNaN(l.valor) ? null : l.valor }
+    const antes = atuais.find((a) => a.id === l.id)
+    if (l.id && antes) {
+      if (antes.maquina !== dados.maquina || antes.valor !== dados.valor) {
+        const { error } = await supabase.from('lead_maquinas').update(dados).eq('id', l.id)
+        if (error) throw error
+      }
+    } else {
+      const { error } = await supabase.from('lead_maquinas').insert({ ...dados, lead_id: leadId })
+      if (error) throw error
+    }
+  }
+}
+
 export async function contextoDoLead(leadId: string) {
-  const [contatos, propostas, tarefas] = await Promise.all([
+  const [contatos, propostas, tarefas, maquinas] = await Promise.all([
     supabase.from('atividades').select('id', { count: 'exact', head: true }).eq('lead_id', leadId).in('tipo', TIPOS_CONTATO).not('concluida_em', 'is', null),
     supabase.from('propostas').select('id', { count: 'exact', head: true }).eq('lead_id', leadId),
     supabase.from('atividades').select('id', { count: 'exact', head: true }).eq('lead_id', leadId).is('concluida_em', null).gte('agendada_para', new Date(Date.now() - 86400000).toISOString()),
+    carregarMaquinas(leadId),
   ])
   return {
     contatosRealizados: contatos.count ?? 0,
     propostas: propostas.count ?? 0,
     tarefaFuturaPendente: (tarefas.count ?? 0) > 0,
+    maquinas,
   }
 }
 

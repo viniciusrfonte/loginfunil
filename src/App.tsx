@@ -10,6 +10,7 @@ import LeadFicha from './pages/LeadFicha'
 import Agenda from './pages/Agenda'
 import Relatorios from './pages/Relatorios'
 import Usuarios from './pages/Usuarios'
+import MaterialApoio from './pages/MaterialApoio'
 import NovaSenha from './components/NovaSenha'
 
 export default function App() {
@@ -52,6 +53,7 @@ export default function App() {
         <Route path="/leads" element={<Leads />} />
         <Route path="/leads/:id" element={<LeadFicha />} />
         <Route path="/agenda" element={<Agenda />} />
+        <Route path="/material" element={<MaterialApoio />} />
         <Route path="/relatorios" element={ehGestao ? <Relatorios /> : <Navigate to="/" />} />
         <Route path="/usuarios" element={ehAdmin ? <Usuarios /> : <Navigate to="/" />} />
         <Route path="*" element={<Navigate to="/" />} />

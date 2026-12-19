@@ -163,6 +163,20 @@ create table if not exists public.propostas (
 create index if not exists propostas_lead_idx on public.propostas (lead_id);
 
 -- ---------------------------------------------------------------------
+-- 4b. MÁQUINAS DO LEAD (uma ou mais, cada uma com seu valor)
+--     O total vai para leads.valor_estimado e os nomes para
+--     leads.maquina_interesse, automaticamente.
+-- ---------------------------------------------------------------------
+create table if not exists public.lead_maquinas (
+  id          uuid primary key default gen_random_uuid(),
+  lead_id     uuid not null references public.leads (id) on delete cascade,
+  maquina     text not null,
+  valor       numeric(14, 2) check (valor >= 0),
+  created_at  timestamptz not null default now()
+);
+create index if not exists lead_maquinas_lead_idx on public.lead_maquinas (lead_id);
+
+-- ---------------------------------------------------------------------
 -- 5. HISTÓRICO (mudanças de etapa e alterações de dados)
 -- ---------------------------------------------------------------------
 create table if not exists public.historico_etapas (
@@ -210,30 +224,27 @@ returns text[] language plpgsql stable security definer set search_path = public
 declare p text[] := '{}';
 begin
   if destino = 2 then
-    if not exists (select 1 from atividades a where a.lead_id = l.id
-                   and a.tipo in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita')
-                   and a.concluida_em is not null) then
-      p := p || 'Registrar a tentativa de contato (ligação ou WhatsApp)'::text;
-    end if;
+    if coalesce(trim(l.whatsapp), '') = '' and coalesce(trim(l.telefone), '') = '' then p := p || 'WhatsApp'::text; end if;
   elsif destino = 3 then
     if coalesce(trim(l.nome), '') = '' then p := p || 'Nome do contato'::text; end if;
-    if coalesce(trim(l.telefone), '') = '' and coalesce(trim(l.whatsapp), '') = '' then p := p || 'Telefone'::text; end if;
     if coalesce(trim(l.setor), '') = '' then p := p || 'Setor de atuação'::text; end if;
-    if coalesce(trim(l.origem), '') = '' then p := p || 'Fonte do lead'::text; end if;
+    if coalesce(trim(l.origem), '') = '' then p := p || 'Origem do lead'::text; end if;
     if not l.necessidade_confirmada then p := p || 'Necessidade real de máquina confirmada'::text; end if;
   elsif destino = 4 then
-    if coalesce(trim(l.maquina_interesse), '') = '' then p := p || 'Máquina de interesse (modelo e configuração)'::text; end if;
-    if coalesce(trim(l.email), '') = '' then p := p || 'E-mail do lead'::text; end if;
-    if not l.cliente_pediu_proposta then p := p || 'Cliente pediu proposta'::text; end if;
-    if not exists (select 1 from propostas pr where pr.lead_id = l.id) then
-      p := p || 'Proposta formal registrada (produto e valor)'::text;
+    if coalesce(trim(l.email), '') = '' then p := p || 'E-mail'::text; end if;
+    if coalesce(trim(l.cidade), '') = '' then p := p || 'Cidade'::text; end if;
+    if coalesce(trim(l.estado), '') = '' then p := p || 'Estado'::text; end if;
+    if not exists (select 1 from lead_maquinas m where m.lead_id = l.id) then
+      p := p || 'Máquina'::text;
+    end if;
+    if not exists (select 1 from lead_maquinas m where m.lead_id = l.id)
+       or exists (select 1 from lead_maquinas m where m.lead_id = l.id and coalesce(m.valor, 0) <= 0) then
+      p := p || 'Valor de cada máquina'::text;
     end if;
   elsif destino = 5 then
     if not l.decidiu_compra then p := p || 'Cliente decidiu pela compra'::text; end if;
     if not l.dados_contrato_solicitados then p := p || 'Dados para contrato solicitados'::text; end if;
   elsif destino = 6 then
-    if coalesce(trim(l.cidade), '') = '' then p := p || 'Cidade'::text; end if;
-    if coalesce(trim(l.estado), '') = '' then p := p || 'Estado'::text; end if;
     if not l.pedido_assinado then p := p || 'Pedido assinado'::text; end if;
     if not l.pagamento_confirmado then p := p || 'Entrada paga ou financiamento aprovado'::text; end if;
   elsif destino = 7 then
@@ -372,6 +383,29 @@ drop trigger if exists atividades_as on public.atividades;
 create trigger atividades_bs before insert or update on public.atividades for each row execute function public.atividades_antes_salvar();
 create trigger atividades_as after insert or update on public.atividades for each row execute function public.atividades_depois_salvar();
 
+-- Máquinas do lead atualizam o total e os nomes no lead
+create or replace function public.lead_maquinas_sincronizar()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare alvo uuid := coalesce(new.lead_id, old.lead_id);
+begin
+  update leads set
+    maquina_interesse = (select string_agg(maquina, '; ' order by created_at) from lead_maquinas where lead_id = alvo),
+    valor_estimado    = (select sum(valor) from lead_maquinas where lead_id = alvo)
+  where id = alvo;
+  return null;
+end $$;
+
+drop trigger if exists lead_maquinas_sync on public.lead_maquinas;
+create trigger lead_maquinas_sync after insert or update or delete on public.lead_maquinas
+  for each row execute function public.lead_maquinas_sincronizar();
+
+-- Leads antigos: transforma a máquina/valor já cadastrados em uma linha de máquina
+insert into public.lead_maquinas (lead_id, maquina, valor, created_at)
+select l.id, l.maquina_interesse, l.valor_estimado, l.created_at
+from public.leads l
+where coalesce(trim(l.maquina_interesse), '') <> ''
+  and not exists (select 1 from public.lead_maquinas m where m.lead_id = l.id);
+
 -- ---------------------------------------------------------------------
 -- 7. SEGURANÇA (Row Level Security)
 --    Vendedor: só os próprios leads · Gestor e Admin: todos
@@ -382,6 +416,7 @@ alter table public.atividades       enable row level security;
 alter table public.propostas        enable row level security;
 alter table public.historico_etapas enable row level security;
 alter table public.lead_alteracoes  enable row level security;
+alter table public.lead_maquinas    enable row level security;
 
 drop policy if exists profiles_ler on public.profiles;
 drop policy if exists profiles_admin on public.profiles;
@@ -428,6 +463,20 @@ create policy propostas_criar on public.propostas for insert to authenticated
 create policy propostas_editar on public.propostas for update to authenticated
   using (exists (select 1 from public.leads l where l.id = lead_id));
 
+drop policy if exists maquinas_ler on public.lead_maquinas;
+drop policy if exists maquinas_criar on public.lead_maquinas;
+drop policy if exists maquinas_editar on public.lead_maquinas;
+drop policy if exists maquinas_excluir on public.lead_maquinas;
+create policy maquinas_ler on public.lead_maquinas for select to authenticated
+  using (exists (select 1 from public.leads l where l.id = lead_id));
+create policy maquinas_criar on public.lead_maquinas for insert to authenticated
+  with check (exists (select 1 from public.leads l where l.id = lead_id));
+create policy maquinas_editar on public.lead_maquinas for update to authenticated
+  using (exists (select 1 from public.leads l where l.id = lead_id))
+  with check (exists (select 1 from public.leads l where l.id = lead_id));
+create policy maquinas_excluir on public.lead_maquinas for delete to authenticated
+  using (exists (select 1 from public.leads l where l.id = lead_id and l.status = 'aberto'));
+
 drop policy if exists historico_ler on public.historico_etapas;
 create policy historico_ler on public.historico_etapas for select to authenticated
   using (exists (select 1 from public.leads l where l.id = lead_id));
@@ -438,8 +487,8 @@ create policy alteracoes_ler on public.lead_alteracoes for select to authenticat
 
 -- Permissões básicas para usuários logados
 grant usage on schema public to authenticated;
-grant select, insert, update, delete on public.leads, public.atividades, public.propostas to authenticated;
+grant select, insert, update, delete on public.leads, public.atividades, public.propostas, public.lead_maquinas to authenticated;
 grant select, update on public.profiles to authenticated;
 grant select on public.historico_etapas, public.lead_alteracoes to authenticated;
-revoke all on public.leads, public.atividades, public.propostas, public.profiles,
+revoke all on public.leads, public.atividades, public.propostas, public.lead_maquinas, public.profiles,
               public.historico_etapas, public.lead_alteracoes from anon;

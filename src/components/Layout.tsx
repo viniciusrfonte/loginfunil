@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { BarChart3, CalendarClock, Columns3, LayoutDashboard, Menu, UserCog, Users } from 'lucide-react'
+import { BarChart3, BookOpen, CalendarClock, Columns3, GraduationCap, LayoutDashboard, Menu, UserCog, Users } from 'lucide-react'
+import { LINK_TREINAMENTO } from '../lib/material'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import NovaSenha from './NovaSenha'
@@ -44,6 +45,7 @@ export default function Layout() {
             <small>Funil Padrão</small>
           </div>
         </div>
+        <a className="btn-treinamento" href={LINK_TREINAMENTO} target="_blank" rel="noopener"><GraduationCap size={18} /> Treinamento</a>
         <nav className="menu">
           <NavLink to="/" end><LayoutDashboard size={18} /> Dashboard</NavLink>
           <NavLink to="/funil"><Columns3 size={18} /> Funil de vendas</NavLink>
@@ -51,6 +53,7 @@ export default function Layout() {
           <NavLink to="/agenda">
             <CalendarClock size={18} /> Follow-ups {vencidas > 0 && <span className="cont" title="Follow-ups vencidos">{vencidas}</span>}
           </NavLink>
+          <NavLink to="/material"><BookOpen size={18} /> Material de apoio</NavLink>
           {ehGestao && <NavLink to="/relatorios"><BarChart3 size={18} /> Relatórios</NavLink>}
           {ehAdmin && <NavLink to="/usuarios"><UserCog size={18} /> Usuários</NavLink>}
         </nav>
@@ -68,6 +71,7 @@ export default function Layout() {
         <div className="topo-mobile">
           <button onClick={() => setAberta(true)} aria-label="Abrir menu"><Menu size={22} /></button>
           <b>Rhino CRM</b>
+          <a className="btn-treinamento" href={LINK_TREINAMENTO} target="_blank" rel="noopener"><GraduationCap size={16} /> Treinamento</a>
         </div>
         <main className="conteudo">
           <Outlet />

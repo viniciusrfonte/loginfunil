@@ -1,5 +1,5 @@
 import { useAuth } from '../lib/auth'
-import { ETAPAS, ORIGENS, PRODUTOS } from '../lib/funil'
+import { ETAPAS, MAQUINAS, maquinasDoLead, ORIGENS } from '../lib/funil'
 import type { Lead } from '../lib/types'
 
 export interface ValoresFiltro {
@@ -18,7 +18,7 @@ export function aplicarFiltros(leads: Lead[], f: ValoresFiltro, usarPeriodo = tr
   const ate = f.ate ? new Date(f.ate + 'T23:59:59') : null
   return leads.filter((l) => {
     if (f.vendedor && l.vendedor_id !== f.vendedor) return false
-    if (f.produto && l.produto_interesse !== f.produto) return false
+    if (f.produto && !maquinasDoLead(l.maquina_interesse).includes(f.produto)) return false
     if (f.origem && l.origem !== f.origem) return false
     if (f.etapa && String(l.etapa) !== f.etapa) return false
     if (usarPeriodo && de && new Date(l.created_at) < de) return false
@@ -60,8 +60,8 @@ export default function Filtros({
       )}
       {tem('produto') && (
         <select className="inp" value={valores.produto ?? ''} onChange={(e) => set('produto', e.target.value)}>
-          <option value="">Todos os produtos</option>
-          {PRODUTOS.map((p) => <option key={p}>{p}</option>)}
+          <option value="">Todas as máquinas</option>
+          {MAQUINAS.map((p) => <option key={p}>{p}</option>)}
         </select>
       )}
       {tem('origem') && (

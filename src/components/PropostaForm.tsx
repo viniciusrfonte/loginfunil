@@ -4,7 +4,7 @@ import { supabase, mensagemErro } from '../lib/supabase'
 import type { Lead } from '../lib/types'
 
 export default function PropostaForm({ lead, aoFechar, aoSalvar }: { lead: Lead; aoFechar: () => void; aoSalvar: () => void }) {
-  const [produto, setProduto] = useState(lead.maquina_interesse ?? '')
+  const [produto, setProduto] = useState(lead.maquina_interesse?.split('; ').join(' + ') ?? '')
   const [configuracao, setConfiguracao] = useState('')
   const [valor, setValor] = useState<string>(lead.valor_estimado ? String(lead.valor_estimado) : '')
   const [enviadaEm, setEnviadaEm] = useState(new Date().toISOString().slice(0, 10))
@@ -25,8 +25,6 @@ export default function PropostaForm({ lead, aoFechar, aoSalvar }: { lead: Lead;
       setSalvando(false)
       return setErro(mensagemErro(error))
     }
-    // Mantém o valor da oportunidade igual ao da última proposta
-    await supabase.from('leads').update({ valor_estimado: v, maquina_interesse: lead.maquina_interesse || produto.trim() }).eq('id', lead.id)
     setSalvando(false)
     aoSalvar()
   }
