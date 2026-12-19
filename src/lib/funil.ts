@@ -125,6 +125,7 @@ export const TIPOS_CONTATO = ['ligacao', 'whatsapp', 'email', 'reuniao', 'visita
 // ---------------------------------------------------------------------
 export function destinosPermitidos(l: Pick<Lead, 'etapa' | 'etapa_anterior'>): number[] {
   const de = l.etapa
+  if (!de) return []
   if (de === 1) return [2]
   if (de >= 2 && de <= 5) {
     const voltar = Array.from({ length: de - 2 }, (_, i) => i + 2)
@@ -245,6 +246,7 @@ export function horasUteisEntre(inicio: Date, fim: Date) {
 
 /** A oportunidade passou do prazo máximo da etapa atual? */
 export function prazoEstourado(l: Pick<Lead, 'etapa' | 'etapa_desde'>, agora = new Date()) {
+  if (!l.etapa) return false // outros funis não têm prazos do Método Rhino
   const e = etapa(l.etapa)
   if (e.prazoHoras === null) return false
   const desde = new Date(l.etapa_desde)

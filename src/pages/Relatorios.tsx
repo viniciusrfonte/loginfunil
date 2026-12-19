@@ -30,22 +30,22 @@ export default function Relatorios() {
   const relatorios = useMemo<Relatorio[]>(() => {
     if (!leads) return []
     const ls = aplicarFiltros(leads, filtros)
-    const ganhos = ls.filter((l) => l.etapa === 6)
+    const ganhos = ls.filter((l) => l.status === 'ganho')
     const conv = (n: number, d: number) => (d ? n / d : 0)
     const tempoMedio = (g: Lead[]) => (g.length ? g.reduce((s, l) => s + dias(l.created_at, l.fechado_em ?? l.updated_at), 0) / g.length : 0)
 
     // Maior etapa do caminho principal que cada lead já alcançou
     const maxEtapa = new Map<string, number>()
-    for (const h of hist) if (h.para <= 6) maxEtapa.set(h.lead_id, Math.max(maxEtapa.get(h.lead_id) ?? 1, h.para))
-    for (const l of ls) if (l.etapa <= 6) maxEtapa.set(l.id, Math.max(maxEtapa.get(l.id) ?? 1, l.etapa))
-    const alcancou = (n: number) => ls.filter((l) => (maxEtapa.get(l.id) ?? 1) >= n).length
+    for (const h of hist) if (h.para && h.para <= 6) maxEtapa.set(h.lead_id, Math.max(maxEtapa.get(h.lead_id) ?? 1, h.para))
+    for (const l of ls) if (l.etapa && l.etapa <= 6) maxEtapa.set(l.id, Math.max(maxEtapa.get(l.id) ?? 1, l.etapa))
+    const alcancou = (n: number) => ls.filter((l) => l.etapa && (maxEtapa.get(l.id) ?? 1) >= n).length
 
     const porVendedor: Linha[] = usuarios.map((u) => {
       const d = ls.filter((l) => l.vendedor_id === u.id)
-      const g = d.filter((l) => l.etapa === 6)
+      const g = d.filter((l) => l.status === 'ganho')
       return {
         Vendedor: u.nome, Leads: d.length, 'Em aberto': d.filter((l) => l.status === 'aberto').length, Vendas: g.length,
-        Desqualificados: d.filter((l) => l.etapa === 8).length, Conversão: conv(g.length, d.length),
+        Desqualificados: d.filter((l) => l.status === 'perdido').length, Conversão: conv(g.length, d.length),
         'Valor vendido': g.reduce((s, l) => s + Number(l.valor_estimado || 0), 0), 'Tempo médio de fechamento': tempoMedio(g),
       }
     }).filter((r) => (r.Leads as number) > 0)
@@ -54,7 +54,7 @@ export default function Relatorios() {
       Passagem: `${ETAPAS[e.id - 2].nome} → ${e.nome}`, 'Chegaram na anterior': alcancou(e.id - 1), Avançaram: alcancou(e.id), Conversão: conv(alcancou(e.id), alcancou(e.id - 1)),
     }))
 
-    const perdidos = ls.filter((l) => l.etapa === 8)
+    const perdidos = ls.filter((l) => l.status === 'perdido')
     const motivos: Linha[] = JUSTIFICATIVAS.map(([j]) => ({ Motivo: j, Quantidade: perdidos.filter((l) => l.justificativa_perda === j).length, '% das perdas': conv(perdidos.filter((l) => l.justificativa_perda === j).length, perdidos.length) }))
       .filter((r) => (r.Quantidade as number) > 0).sort((a, b) => (b.Quantidade as number) - (a.Quantidade as number))
 
@@ -62,7 +62,7 @@ export default function Relatorios() {
       const m = new Map<string, Lead[]>()
       for (const l of ls) m.set(chave(l), [...(m.get(chave(l)) ?? []), l])
       return [...m.entries()].map(([k, d]) => {
-        const g = d.filter((l) => l.etapa === 6)
+        const g = d.filter((l) => l.status === 'ganho')
         return { [rotulo]: k, Leads: d.length, Vendas: g.length, Conversão: conv(g.length, d.length), 'Valor vendido': g.reduce((s, l) => s + Number(l.valor_estimado || 0), 0) }
       }).sort((a, b) => (b.Leads as number) - (a.Leads as number))
     }
@@ -71,7 +71,7 @@ export default function Relatorios() {
       const m = new Map<string, Lead[]>()
       for (const l of ls) for (const q of maquinasDoLead(l.maquina_interesse)) m.set(q, [...(m.get(q) ?? []), l])
       return [...m.entries()].map(([k, d]) => {
-        const g = d.filter((l) => l.etapa === 6)
+        const g = d.filter((l) => l.status === 'ganho')
         return { Máquina: k, Leads: d.length, Vendas: g.length, Conversão: conv(g.length, d.length) }
       }).sort((a, b) => (b.Leads as number) - (a.Leads as number))
     })()

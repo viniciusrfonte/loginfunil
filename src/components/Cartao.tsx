@@ -1,12 +1,15 @@
-import { AlertTriangle, CalendarClock, Clock, MessageCircle, Phone, User } from 'lucide-react'
+import { AlertTriangle, CalendarClock, Clock, MessageCircle, PauseCircle, Phone, User } from 'lucide-react'
 import type { Atividade, Lead } from '../lib/types'
 import type { Alertas } from '../lib/data'
 import { etapa } from '../lib/funil'
+import { rotuloQualificacao } from '../lib/filtros'
 import { fmtData, fmtDataHora, fmtMoeda, linkWhatsApp, tempoRelativo } from '../lib/format'
 
 export default function Cartao({ lead, proxima, alertas, vendedor }: { lead: Lead; proxima?: Atividade; alertas: Alertas; vendedor: string }) {
   const zap = linkWhatsApp(lead.whatsapp || lead.telefone)
-  const classe = alertas.followupVencido || alertas.parado ? 'atrasado' : alertas.semProximaAtividade ? 'pendente' : ''
+  const classe = lead.pausado ? 'pausado' : alertas.followupVencido || alertas.parado ? 'atrasado' : alertas.semProximaAtividade ? 'pendente' : ''
+  const quando = proxima?.agendada_para ?? lead.proxima_tarefa_em
+  const q = rotuloQualificacao(lead.qualificacao)
   return (
     <div className={`cartao ${classe}`}>
       <h3>{lead.nome}</h3>
@@ -26,14 +29,16 @@ export default function Cartao({ lead, proxima, alertas, vendedor }: { lead: Lea
         <span><User size={12} /> {vendedor}</span>
         <span><Clock size={12} /> Entrada {fmtData(lead.created_at)} · Último contato {tempoRelativo(lead.ultimo_contato)}</span>
         <span style={alertas.followupVencido ? { color: 'var(--vermelho)', fontWeight: 600 } : undefined}>
-          <CalendarClock size={12} /> {proxima ? `${fmtDataHora(proxima.agendada_para)} · ${proxima.descricao ?? ''}` : 'Sem próxima atividade'}
+          <CalendarClock size={12} /> {quando ? `${fmtDataHora(quando)}${proxima?.descricao ? ` · ${proxima.descricao}` : ''}` : 'Sem próxima atividade'}
         </span>
       </div>
       <div className="rodape">
         <span className="valor">{lead.valor_estimado ? fmtMoeda(lead.valor_estimado) : ''}</span>
         <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          {lead.pausado && <span className="tag"><PauseCircle size={11} /> Pausado</span>}
+          {q && <span className="tag" style={{ color: q.cor }} title={q.rotulo}>{'★'.repeat(q.valor)}</span>}
           {alertas.followupVencido && <span className="tag vermelho"><AlertTriangle size={11} /> Follow-up vencido</span>}
-          {alertas.parado && <span className="tag laranja">{etapa(lead.etapa).alerta}</span>}
+          {alertas.parado && lead.etapa && <span className="tag laranja">{etapa(lead.etapa).alerta}</span>}
           {!alertas.followupVencido && alertas.semProximaAtividade && <span className="tag amarelo">Sem tarefa</span>}
         </span>
       </div>

@@ -5,10 +5,12 @@ import { supabase, mensagemErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { carregarMaquinas, salvarMaquinas } from '../lib/data'
 import { ESTADOS, ORIGENS, SETORES, type MaquinaLead } from '../lib/funil'
+import { QUALIFICACOES } from '../lib/filtros'
+import { FUNIL_PADRAO_ID, useFunis } from '../lib/funis'
 import type { Lead } from '../lib/types'
 
-type Campos = Pick<Lead, 'nome' | 'whatsapp' | 'email' | 'cidade' | 'estado' | 'setor' | 'origem'>
-const VAZIO: Campos = { nome: '', whatsapp: '', email: '', cidade: '', estado: '', setor: '', origem: '' }
+type Campos = Pick<Lead, 'nome' | 'whatsapp' | 'email' | 'cidade' | 'estado' | 'setor' | 'origem' | 'previsao_fechamento'> & { qualificacao: string }
+const VAZIO: Campos = { nome: '', whatsapp: '', email: '', cidade: '', estado: '', setor: '', origem: '', previsao_fechamento: '', qualificacao: '' }
 
 /** Quando cada campo passa a ser obrigatório no Funil Padrão. */
 const QUANDO: Partial<Record<keyof Campos | 'maquinas', string>> = {
@@ -21,12 +23,13 @@ const QUANDO: Partial<Record<keyof Campos | 'maquinas', string>> = {
   maquinas: 'obrigatório em Proposta enviada',
 }
 
-export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; aoFechar: () => void; aoSalvar: (id: string) => void }) {
+export default function LeadForm({ lead, funilId = FUNIL_PADRAO_ID, aoFechar, aoSalvar }: { lead?: Lead; funilId?: string; aoFechar: () => void; aoSalvar: (id: string) => void }) {
   const { perfil } = useAuth()
+  const { nomeFunil } = useFunis()
   const [f, setF] = useState<Campos>(() => {
     if (!lead) return { ...VAZIO }
     const c = { ...VAZIO }
-    for (const k of Object.keys(VAZIO) as (keyof Campos)[]) c[k] = (lead[k] as string) ?? ''
+    for (const k of Object.keys(VAZIO) as (keyof Campos)[]) c[k] = lead[k as keyof Lead] == null ? '' : String(lead[k as keyof Lead])
     if (!c.whatsapp && lead.telefone) c.whatsapp = lead.telefone
     return c
   })
@@ -49,13 +52,14 @@ export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; ao
     try {
       const dados: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(f)) dados[k] = typeof v === 'string' ? v.trim() || null : v
+      dados.qualificacao = f.qualificacao ? Number(f.qualificacao) : null
       let id = lead?.id
       if (lead) {
         const { error } = await supabase.from('leads').update(dados).eq('id', lead.id)
         if (error) throw error
       } else {
         // Vendedor responsável = quem está cadastrando
-        const { data, error } = await supabase.from('leads').insert({ ...dados, vendedor_id: perfil!.id }).select('id').single()
+        const { data, error } = await supabase.from('leads').insert({ ...dados, vendedor_id: perfil!.id, funil_id: funilId }).select('id').single()
         if (error) throw error
         id = data.id
       }
@@ -105,6 +109,13 @@ export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; ao
             <label className="campo">{rotulo('Estado', 'estado')}{Sel('estado', ESTADOS)}</label>
             <label className="campo">{rotulo('Setor de atuação', 'setor')}{Sel('setor', SETORES)}</label>
             <label className="campo">{rotulo('Origem do lead', 'origem')}{Sel('origem', ORIGENS)}</label>
+            <label className="campo"><span>Qualificação</span>
+              <select className="inp" value={f.qualificacao} onChange={(e) => set('qualificacao', e.target.value)}>
+                <option value="">Não informada</option>
+                {QUALIFICACOES.map((q) => <option key={q.valor} value={q.valor}>{q.valor} · {q.rotulo}</option>)}
+              </select>
+            </label>
+            <label className="campo"><span>Previsão de fechamento</span>{Txt('previsao_fechamento', 'date')}</label>
           </div>
         </fieldset>
         <fieldset>
@@ -112,7 +123,7 @@ export default function LeadForm({ lead, aoFechar, aoSalvar }: { lead?: Lead; ao
           <p className="sub" style={{ margin: '0 0 8px' }}>{rotulo('Adicione uma ou mais máquinas, cada uma com o seu valor', 'maquinas')}</p>
           {carregou ? <MaquinasEditor linhas={maquinas} mudar={setMaquinas} /> : <div className="sub">Carregando máquinas…</div>}
         </fieldset>
-        {!lead && <p className="sub">Vendedor responsável: <b>{perfil?.nome}</b> (quem está cadastrando).</p>}
+        {!lead && <p className="sub">Funil: <b>{nomeFunil(funilId)}</b> · Vendedor responsável: <b>{perfil?.nome}</b> (quem está cadastrando).</p>}
         {erro && <div className="erro-box">{erro}</div>}
       </form>
     </Modal>

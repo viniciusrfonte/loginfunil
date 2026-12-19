@@ -5,6 +5,7 @@ import ConcluirTarefa from '../components/ConcluirTarefa'
 import { useAuth, useNomeUsuario } from '../lib/auth'
 import { alertasDoLead, carregarLeads, carregarTarefasPendentes, proximasPorLead } from '../lib/data'
 import { etapa, TIPOS_ATIVIDADE } from '../lib/funil'
+import { useFunis } from '../lib/funis'
 import { fimDoDia, fmtDataHora, linkWhatsApp, tempoRelativo } from '../lib/format'
 import { mensagemErro } from '../lib/supabase'
 import type { Atividade, Lead } from '../lib/types'
@@ -14,6 +15,7 @@ type Secao = 'vencidos' | 'hoje' | 'proximos' | 'sem_contato' | 'sem_tarefa' | '
 export default function Agenda() {
   const { ehGestao, perfil, usuarios } = useAuth()
   const nomeUsuario = useNomeUsuario()
+  const { etapaDoLead } = useFunis()
   const nav = useNavigate()
   const [leads, setLeads] = useState<Lead[] | null>(null)
   const [tarefas, setTarefas] = useState<Atividade[]>([])
@@ -70,7 +72,7 @@ export default function Agenda() {
         <td>{TIPOS_ATIVIDADE[t.tipo]}</td>
         <td>{t.descricao}</td>
         <td><b>{l.nome}</b><div className="sub" style={{ marginTop: 0 }}>{l.empresa}</div></td>
-        <td>{etapa(l.etapa).nome}</td>
+        <td>{etapaDoLead(l).nome}</td>
         {ehGestao && <td>{nomeUsuario(l.vendedor_id)}</td>}
         <td onClick={(e) => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
           {zap && <a className="btn peq zap" href={zap} target="_blank" rel="noopener" title="WhatsApp"><MessageCircle size={14} /></a>}{' '}
@@ -86,7 +88,7 @@ export default function Agenda() {
       <tr key={l.id} className="clica" onClick={() => nav(`/leads/${l.id}`)}>
         <td><b>{l.nome}</b><div className="sub" style={{ marginTop: 0 }}>{l.empresa}</div></td>
         <td>{l.whatsapp || l.telefone || '—'}</td>
-        <td>{etapa(l.etapa).nome}<div className="sub" style={{ marginTop: 0 }}>na etapa {tempoRelativo(l.etapa_desde)}</div>{alertasDoLead(l, p).parado && <span className="tag laranja" style={{ marginTop: 4 }}>{etapa(l.etapa).alerta}</span>}</td>
+        <td>{etapaDoLead(l).nome}<div className="sub" style={{ marginTop: 0 }}>na etapa {tempoRelativo(l.etapa_desde)}</div>{alertasDoLead(l, p).parado && l.etapa && <span className="tag laranja" style={{ marginTop: 4 }}>{etapa(l.etapa).alerta}</span>}</td>
         <td>{tempoRelativo(l.ultimo_contato)}</td>
         <td>{p ? fmtDataHora(p.agendada_para) : '—'}</td>
         {ehGestao && <td>{nomeUsuario(l.vendedor_id)}</td>}

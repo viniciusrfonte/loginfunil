@@ -32,7 +32,7 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
   const [vendaConcluida, setVendaConcluida] = useState(false)
 
   const permitido = movimentoPermitido(lead, destino)
-  const validar = exigeCriterios(lead.etapa, destino)
+  const validar = exigeCriterios(lead.etapa ?? 0, destino)
   const primeiroContato = lead.etapa === 1 && destino === 2
 
   useEffect(() => {
@@ -155,7 +155,7 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
     >
       {!permitido ? (
         <div className="erro-box">
-          Pelo Funil Padrão, de <b>{etapa(lead.etapa).nome}</b> não é possível ir para <b>{e.nome}</b>. Não pule etapas: o negócio avança uma etapa por vez.
+          Pelo Funil Padrão, de <b>{etapa(lead.etapa ?? 1).nome}</b> não é possível ir para <b>{e.nome}</b>. Não pule etapas: o negócio avança uma etapa por vez.
         </div>
       ) : !ctx ? (
         <div className="carregando">{erro || 'Conferindo critérios…'}</div>

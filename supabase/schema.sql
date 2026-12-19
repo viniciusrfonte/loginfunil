@@ -73,6 +73,38 @@ create trigger on_auth_user_created
   for each row execute function public.criar_perfil_novo_usuario();
 
 -- ---------------------------------------------------------------------
+-- 1b. FUNIS DE VENDAS
+--     O Funil Padrão (id fixo abaixo) segue as regras do Método Rhino.
+--     Funis criados na tela "Configurar funis" têm etapas livres.
+-- ---------------------------------------------------------------------
+create table if not exists public.funis (
+  id          uuid primary key default gen_random_uuid(),
+  nome        text not null,
+  padrao      boolean not null default false,
+  ativo       boolean not null default true,
+  ordem       integer not null default 0,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.funil_etapas (
+  id          uuid primary key default gen_random_uuid(),
+  funil_id    uuid not null references public.funis (id) on delete cascade,
+  nome        text not null,
+  ordem       integer not null default 0,
+  cor         text not null default '#64748b',
+  tipo        text not null default 'aberta' check (tipo in ('aberta', 'ganho', 'perdido')),
+  created_at  timestamptz not null default now()
+);
+create index if not exists funil_etapas_funil_idx on public.funil_etapas (funil_id, ordem);
+
+insert into public.funis (id, nome, padrao, ordem)
+values ('00000000-0000-0000-0000-000000000001', 'Funil Padrão', true, 0)
+on conflict (id) do nothing;
+
+create or replace function public.funil_padrao_id()
+returns uuid language sql immutable as $$ select '00000000-0000-0000-0000-000000000001'::uuid $$;
+
+-- ---------------------------------------------------------------------
 -- 2. LEADS / OPORTUNIDADES
 -- ---------------------------------------------------------------------
 create table if not exists public.leads (
@@ -93,12 +125,18 @@ create table if not exists public.leads (
   maquina_interesse           text,                    -- modelo e configuração
   valor_estimado              numeric(14, 2),
   -- Funil
-  etapa                       smallint not null default 1 check (etapa between 1 and 8),
+  funil_id                    uuid not null default '00000000-0000-0000-0000-000000000001' references public.funis (id),
+  etapa                       smallint default 1 check (etapa between 1 and 8),   -- Funil Padrão
+  etapa_id                    uuid references public.funil_etapas (id),           -- outros funis
   etapa_anterior              smallint check (etapa_anterior between 1 and 8),
+  etapa_anterior_id           uuid,
   etapa_desde                 timestamptz not null default now(),
-  status                      text generated always as (
-                                case etapa when 6 then 'ganho' when 8 then 'perdido' else 'aberto' end
-                              ) stored,
+  status                      text not null default 'aberto' check (status in ('aberto', 'ganho', 'perdido')),
+  pausado                     boolean not null default false,
+  qualificacao                smallint check (qualificacao between 1 and 5),
+  previsao_fechamento         date,
+  proxima_tarefa_em           timestamptz,
+  ultima_interacao            timestamptz,
   vendedor_id                 uuid not null references public.profiles (id),
   criado_por                  uuid references public.profiles (id),
   -- Qualificação (perguntas do treinamento)
@@ -122,13 +160,58 @@ create table if not exists public.leads (
   fechado_em                  timestamptz,
   created_at                  timestamptz not null default now(),
   updated_at                  timestamptz not null default now(),
-  constraint perdido_com_justificativa check (etapa <> 8 or coalesce(trim(justificativa_perda), '') <> '')
+  constraint perdido_com_justificativa check (status <> 'perdido' or coalesce(trim(justificativa_perda), '') <> '')
 );
 
 create index if not exists leads_vendedor_idx on public.leads (vendedor_id);
 create index if not exists leads_etapa_idx    on public.leads (etapa);
 create index if not exists leads_created_idx  on public.leads (created_at desc);
 create index if not exists leads_fechado_idx  on public.leads (fechado_em);
+
+-- Atualização de bancos criados nas versões 1 e 2
+do $$ begin
+  if exists (select 1 from information_schema.columns
+             where table_schema = 'public' and table_name = 'leads' and column_name = 'status' and is_generated = 'ALWAYS') then
+    alter table public.leads disable trigger user;
+    if to_regclass('public.lead_maquinas') is not null then
+      drop policy if exists maquinas_excluir on public.lead_maquinas;
+    end if;
+    alter table public.leads drop constraint if exists perdido_com_justificativa;
+    alter table public.leads drop column status;
+    alter table public.leads add column status text not null default 'aberto' check (status in ('aberto', 'ganho', 'perdido'));
+    update public.leads set status = case etapa when 6 then 'ganho' when 8 then 'perdido' else 'aberto' end;
+    alter table public.leads add constraint perdido_com_justificativa
+      check (status <> 'perdido' or coalesce(trim(justificativa_perda), '') <> '');
+    alter table public.leads enable trigger user;
+  end if;
+end $$;
+
+alter table public.leads add column if not exists funil_id uuid not null default '00000000-0000-0000-0000-000000000001' references public.funis (id);
+alter table public.leads add column if not exists etapa_id uuid references public.funil_etapas (id);
+alter table public.leads add column if not exists etapa_anterior_id uuid;
+alter table public.leads add column if not exists pausado boolean not null default false;
+alter table public.leads add column if not exists qualificacao smallint check (qualificacao between 1 and 5);
+alter table public.leads add column if not exists previsao_fechamento date;
+alter table public.leads add column if not exists proxima_tarefa_em timestamptz;
+alter table public.leads add column if not exists ultima_interacao timestamptz;
+alter table public.leads alter column etapa drop not null;
+alter table public.leads drop constraint if exists etapa_conforme_funil;
+alter table public.leads add constraint etapa_conforme_funil check (
+  (funil_id = '00000000-0000-0000-0000-000000000001' and etapa is not null)
+  or (funil_id <> '00000000-0000-0000-0000-000000000001' and etapa_id is not null)
+);
+
+-- Índices para os filtros da tela de Negociações
+create extension if not exists pg_trgm;
+create index if not exists leads_funil_idx      on public.leads (funil_id);
+create index if not exists leads_etapa_id_idx   on public.leads (etapa_id);
+create index if not exists leads_status_idx     on public.leads (status);
+create index if not exists leads_previsao_idx   on public.leads (previsao_fechamento);
+create index if not exists leads_contato_idx    on public.leads (ultimo_contato);
+create index if not exists leads_interacao_idx  on public.leads (ultima_interacao);
+create index if not exists leads_tarefa_idx     on public.leads (proxima_tarefa_em);
+create index if not exists leads_valor_idx      on public.leads (valor_estimado);
+create index if not exists leads_nome_trgm_idx  on public.leads using gin (nome gin_trgm_ops);
 
 -- ---------------------------------------------------------------------
 -- 3. ATIVIDADES (contatos registrados, tarefas e follow-ups)
@@ -189,6 +272,9 @@ create table if not exists public.historico_etapas (
   created_at  timestamptz not null default now()
 );
 create index if not exists historico_lead_idx on public.historico_etapas (lead_id, created_at);
+alter table public.historico_etapas alter column para drop not null;
+alter table public.historico_etapas add column if not exists de_etapa_id uuid;
+alter table public.historico_etapas add column if not exists para_etapa_id uuid;
 
 create table if not exists public.lead_alteracoes (
   id          uuid primary key default gen_random_uuid(),
@@ -265,9 +351,28 @@ begin
   if not public.usuario_ativo() and auth.uid() is not null then
     raise exception 'Usuário inativo.';
   end if;
-  new.etapa := 1;                       -- todo lead começa em Sem contato (não pula etapas)
+  new.funil_id := coalesce(new.funil_id, public.funil_padrao_id());
+  if new.funil_id = public.funil_padrao_id() then
+    new.etapa := 1;                     -- todo lead do Funil Padrão começa em Sem contato
+    new.etapa_id := null;
+    new.status := 'aberto';
+  else
+    if not exists (select 1 from funis where id = new.funil_id and ativo) then
+      raise exception 'Funil inexistente ou inativo.';
+    end if;
+    new.etapa := null;
+    if new.etapa_id is null or not exists (select 1 from funil_etapas where id = new.etapa_id and funil_id = new.funil_id) then
+      select id into new.etapa_id from funil_etapas where funil_id = new.funil_id order by ordem, created_at limit 1;
+    end if;
+    if new.etapa_id is null then raise exception 'O funil não tem etapas.'; end if;
+    select case tipo when 'ganho' then 'ganho' when 'perdido' then 'perdido' else 'aberto' end
+      into new.status from funil_etapas where id = new.etapa_id;
+  end if;
   new.etapa_anterior := null;
+  new.etapa_anterior_id := null;
   new.etapa_desde := now();
+  new.ultima_interacao := coalesce(new.ultima_interacao, now());
+  new.proxima_tarefa_em := null;
   new.criado_por := coalesce(new.criado_por, auth.uid());
   new.vendedor_id := coalesce(new.vendedor_id, auth.uid());
   if auth.uid() is not null and new.vendedor_id <> auth.uid() and not public.eh_gestao() then
@@ -278,38 +383,70 @@ end $$;
 
 create or replace function public.leads_antes_atualizar()
 returns trigger language plpgsql security definer set search_path = public as $$
-declare pend text[];
+declare
+  pend text[];
+  tipo_destino text;
 begin
   new.updated_at := now();
   new.created_at := old.created_at;
   new.criado_por := old.criado_por;
+  new.funil_id := old.funil_id;          -- o funil é definido na criação
 
   if new.vendedor_id is distinct from old.vendedor_id and auth.uid() is not null and not public.eh_gestao() then
     raise exception 'Apenas gestor ou administrador pode transferir oportunidades.';
   end if;
 
-  if new.etapa is distinct from old.etapa then
-    if not public.transicao_permitida(old.etapa, new.etapa, old.etapa_anterior) then
-      raise exception 'Movimento não permitido pelo Funil Padrão (etapa % para %).', old.etapa, new.etapa;
-    end if;
-    -- Valida critérios ao avançar, ao sair do funil e ao voltar de Interesse futuro
-    if (new.etapa > old.etapa and new.etapa <= 6) or new.etapa in (7, 8) or old.etapa = 7 then
-      pend := public.pendencias_etapa(new, new.etapa);
-      if coalesce(array_length(pend, 1), 0) > 0 then
-        raise exception 'Faltam itens para esta etapa: %', array_to_string(pend, '; ');
+  if old.funil_id = public.funil_padrao_id() then
+    -- ===== Funil Padrão: regras do Método Rhino =====
+    new.etapa_id := null;
+    if new.etapa is null then new.etapa := old.etapa; end if;
+    if new.etapa is distinct from old.etapa then
+      if not public.transicao_permitida(old.etapa, new.etapa, old.etapa_anterior) then
+        raise exception 'Movimento não permitido pelo Funil Padrão (etapa % para %).', old.etapa, new.etapa;
       end if;
+      if (new.etapa > old.etapa and new.etapa <= 6) or new.etapa in (7, 8) or old.etapa = 7 then
+        pend := public.pendencias_etapa(new, new.etapa);
+        if coalesce(array_length(pend, 1), 0) > 0 then
+          raise exception 'Faltam itens para esta etapa: %', array_to_string(pend, '; ');
+        end if;
+      end if;
+      new.etapa_anterior := old.etapa;
+      new.etapa_desde := now();
+      new.fechado_em := case when new.etapa in (6, 8) then now() else null end;
+      if old.etapa = 8 then
+        new.justificativa_perda := null;   -- reaberto: a justificativa fica no histórico
+        new.anotacao_perda := null;
+      end if;
+    else
+      new.etapa_anterior := old.etapa_anterior;
+      new.etapa_desde := old.etapa_desde;
+      new.fechado_em := old.fechado_em;
     end if;
-    new.etapa_anterior := old.etapa;
-    new.etapa_desde := now();
-    new.fechado_em := case when new.etapa in (6, 8) then now() else null end;
-    if old.etapa = 8 then
-      new.justificativa_perda := null;   -- reaberto: a justificativa fica no histórico
-      new.anotacao_perda := null;
-    end if;
+    new.status := case new.etapa when 6 then 'ganho' when 8 then 'perdido' else 'aberto' end;
   else
-    new.etapa_anterior := old.etapa_anterior;
-    new.etapa_desde := old.etapa_desde;
-    new.fechado_em := old.fechado_em;
+    -- ===== Outros funis: etapas livres =====
+    new.etapa := null;
+    if new.etapa_id is null then new.etapa_id := old.etapa_id; end if;
+    if new.etapa_id is distinct from old.etapa_id then
+      select tipo into tipo_destino from funil_etapas where id = new.etapa_id and funil_id = old.funil_id;
+      if tipo_destino is null then raise exception 'Etapa não pertence a este funil.'; end if;
+      if tipo_destino = 'perdido' and coalesce(trim(new.justificativa_perda), '') = '' then
+        raise exception 'Faltam itens para esta etapa: Justificativa da perda';
+      end if;
+      new.etapa_anterior_id := old.etapa_id;
+      new.etapa_desde := now();
+      new.fechado_em := case when tipo_destino in ('ganho', 'perdido') then now() else null end;
+      if old.status = 'perdido' and tipo_destino <> 'perdido' then
+        new.justificativa_perda := null;
+        new.anotacao_perda := null;
+      end if;
+      new.status := case tipo_destino when 'ganho' then 'ganho' when 'perdido' then 'perdido' else 'aberto' end;
+    else
+      new.etapa_anterior_id := old.etapa_anterior_id;
+      new.etapa_desde := old.etapa_desde;
+      new.fechado_em := old.fechado_em;
+      new.status := old.status;
+    end if;
   end if;
   return new;
 end $$;
@@ -317,21 +454,21 @@ end $$;
 create or replace function public.leads_depois_inserir()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  insert into historico_etapas (lead_id, de, para, usuario_id, observacao)
-  values (new.id, null, new.etapa, auth.uid(), 'Lead cadastrado');
+  insert into historico_etapas (lead_id, de, para, de_etapa_id, para_etapa_id, usuario_id, observacao)
+  values (new.id, null, new.etapa, null, new.etapa_id, auth.uid(), 'Lead cadastrado');
   return new;
 end $$;
 
 create or replace function public.leads_depois_atualizar()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if new.etapa is distinct from old.etapa then
-    insert into historico_etapas (lead_id, de, para, usuario_id, observacao)
-    values (new.id, old.etapa, new.etapa, auth.uid(),
-      case new.etapa
-        when 8 then 'Justificativa: ' || new.justificativa_perda || coalesce(' · ' || nullif(new.anotacao_perda, ''), '')
-        when 7 then 'Motivo da espera: ' || new.motivo_espera
-        else case when old.etapa = 8 then 'Reaberto (antes: ' || coalesce(old.justificativa_perda, '') || ')' end
+  if new.etapa is distinct from old.etapa or new.etapa_id is distinct from old.etapa_id then
+    insert into historico_etapas (lead_id, de, para, de_etapa_id, para_etapa_id, usuario_id, observacao)
+    values (new.id, old.etapa, new.etapa, old.etapa_id, new.etapa_id, auth.uid(),
+      case
+        when new.status = 'perdido' then 'Justificativa: ' || new.justificativa_perda || coalesce(' · ' || nullif(new.anotacao_perda, ''), '')
+        when new.etapa = 7 then 'Motivo da espera: ' || new.motivo_espera
+        when old.status = 'perdido' then 'Reaberto (antes: ' || coalesce(old.justificativa_perda, '') || ')'
       end);
   end if;
 
@@ -340,7 +477,8 @@ begin
   from jsonb_each(to_jsonb(new)) n
   join jsonb_each(to_jsonb(old)) o using (key)
   where n.value is distinct from o.value
-    and n.key not in ('updated_at', 'etapa_desde', 'ultimo_contato', 'etapa_anterior', 'fechado_em', 'status')
+    and n.key not in ('updated_at', 'etapa_desde', 'ultimo_contato', 'etapa_anterior', 'etapa_anterior_id', 'fechado_em',
+                      'status', 'proxima_tarefa_em', 'ultima_interacao')
   having count(*) > 0;
   return new;
 end $$;
@@ -354,15 +492,22 @@ create trigger leads_bu before update on public.leads for each row execute funct
 create trigger leads_ai after insert on public.leads for each row execute function public.leads_depois_inserir();
 create trigger leads_au after update on public.leads for each row execute function public.leads_depois_atualizar();
 
--- Contato realizado atualiza o "último contato" do lead
+-- Atividades atualizam no lead: último contato, última interação e data da próxima tarefa
 create or replace function public.atividades_depois_salvar()
 returns trigger language plpgsql security definer set search_path = public as $$
+declare alvo uuid := coalesce(new.lead_id, old.lead_id);
 begin
-  if new.tipo in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita') and new.concluida_em is not null then
-    update leads set ultimo_contato = greatest(coalesce(ultimo_contato, new.concluida_em), new.concluida_em)
-    where id = new.lead_id;
-  end if;
-  return new;
+  update leads set
+    ultimo_contato = case
+      when tg_op <> 'DELETE' and new.tipo in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita') and new.concluida_em is not null
+      then greatest(coalesce(ultimo_contato, new.concluida_em), new.concluida_em) else ultimo_contato end,
+    ultima_interacao = case
+      when tg_op <> 'DELETE' and new.concluida_em is not null
+      then greatest(coalesce(ultima_interacao, new.concluida_em), new.concluida_em) else ultima_interacao end,
+    proxima_tarefa_em = (select min(a.agendada_para) from atividades a
+                         where a.lead_id = alvo and a.concluida_em is null and a.agendada_para is not null)
+  where id = alvo;
+  return null;
 end $$;
 
 create or replace function public.atividades_antes_salvar()
@@ -381,7 +526,7 @@ end $$;
 drop trigger if exists atividades_bs on public.atividades;
 drop trigger if exists atividades_as on public.atividades;
 create trigger atividades_bs before insert or update on public.atividades for each row execute function public.atividades_antes_salvar();
-create trigger atividades_as after insert or update on public.atividades for each row execute function public.atividades_depois_salvar();
+create trigger atividades_as after insert or update or delete on public.atividades for each row execute function public.atividades_depois_salvar();
 
 -- Máquinas do lead atualizam o total e os nomes no lead
 create or replace function public.lead_maquinas_sincronizar()
@@ -405,6 +550,12 @@ select l.id, l.maquina_interesse, l.valor_estimado, l.created_at
 from public.leads l
 where coalesce(trim(l.maquina_interesse), '') <> ''
   and not exists (select 1 from public.lead_maquinas m where m.lead_id = l.id);
+
+-- Preenche os campos calculados em leads antigos (só na primeira vez)
+update public.leads l set
+  proxima_tarefa_em = (select min(a.agendada_para) from public.atividades a where a.lead_id = l.id and a.concluida_em is null and a.agendada_para is not null),
+  ultima_interacao  = coalesce((select max(a.concluida_em) from public.atividades a where a.lead_id = l.id), l.created_at)
+where l.ultima_interacao is null;
 
 -- ---------------------------------------------------------------------
 -- 7. SEGURANÇA (Row Level Security)
@@ -492,3 +643,207 @@ grant select, update on public.profiles to authenticated;
 grant select on public.historico_etapas, public.lead_alteracoes to authenticated;
 revoke all on public.leads, public.atividades, public.propostas, public.lead_maquinas, public.profiles,
               public.historico_etapas, public.lead_alteracoes from anon;
+
+-- =====================================================================
+-- 8. FUNIS E FILTROS SALVOS: segurança
+-- =====================================================================
+create table if not exists public.saved_filters (
+  id            uuid primary key default gen_random_uuid(),
+  user_id       uuid not null default auth.uid() references public.profiles (id) on delete cascade,
+  nome          text not null,
+  filtros       jsonb not null default '{}'::jsonb,
+  compartilhado boolean not null default false,   -- true = visível para a equipe toda
+  created_at    timestamptz not null default now()
+);
+create index if not exists saved_filters_user_idx on public.saved_filters (user_id);
+
+alter table public.funis         enable row level security;
+alter table public.funil_etapas  enable row level security;
+alter table public.saved_filters enable row level security;
+
+drop policy if exists funis_ler on public.funis;
+drop policy if exists funis_admin on public.funis;
+create policy funis_ler on public.funis for select to authenticated using (public.usuario_ativo());
+create policy funis_admin on public.funis for all to authenticated
+  using (public.eh_admin() and not padrao) with check (public.eh_admin() and not padrao);
+
+drop policy if exists etapas_ler on public.funil_etapas;
+drop policy if exists etapas_admin on public.funil_etapas;
+create policy etapas_ler on public.funil_etapas for select to authenticated using (public.usuario_ativo());
+create policy etapas_admin on public.funil_etapas for all to authenticated
+  using (public.eh_admin() and funil_id <> public.funil_padrao_id())
+  with check (public.eh_admin() and funil_id <> public.funil_padrao_id());
+
+drop policy if exists filtros_ler on public.saved_filters;
+drop policy if exists filtros_criar on public.saved_filters;
+drop policy if exists filtros_editar on public.saved_filters;
+drop policy if exists filtros_excluir on public.saved_filters;
+create policy filtros_ler on public.saved_filters for select to authenticated
+  using (public.usuario_ativo() and (user_id = auth.uid() or compartilhado));
+create policy filtros_criar on public.saved_filters for insert to authenticated
+  with check (public.usuario_ativo() and user_id = auth.uid());
+create policy filtros_editar on public.saved_filters for update to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy filtros_excluir on public.saved_filters for delete to authenticated
+  using (user_id = auth.uid() or public.eh_admin());
+
+grant select, insert, update, delete on public.funis, public.funil_etapas, public.saved_filters to authenticated;
+revoke all on public.funis, public.funil_etapas, public.saved_filters from anon;
+
+-- Etapa de outro funil não pode ser excluída se tiver negociações
+create or replace function public.etapa_antes_excluir()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from leads where etapa_id = old.id) then
+    raise exception 'A etapa "%" tem negociações. Mova-as antes de excluir a etapa.', old.nome;
+  end if;
+  return old;
+end $$;
+drop trigger if exists funil_etapas_bd on public.funil_etapas;
+create trigger funil_etapas_bd before delete on public.funil_etapas for each row execute function public.etapa_antes_excluir();
+
+create or replace function public.funil_antes_excluir()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from leads where funil_id = old.id) then
+    raise exception 'O funil "%" tem negociações. Desative o funil em vez de excluir.', old.nome;
+  end if;
+  return old;
+end $$;
+drop trigger if exists funis_bd on public.funis;
+create trigger funis_bd before delete on public.funis for each row execute function public.funil_antes_excluir();
+
+-- =====================================================================
+-- 9. BUSCA DE NEGOCIAÇÕES COM FILTROS (feita no banco)
+--    f = objeto JSON com os filtros (tipo DealFilters em src/lib/filtros.ts)
+--    As funções rodam com as permissões de quem chama: vendedor só vê os seus.
+-- =====================================================================
+create or replace function public.jsonb_textos(j jsonb)
+returns text[] language sql immutable as $$
+  select coalesce(array(select jsonb_array_elements_text(case when jsonb_typeof(j) = 'array' then j else '[]'::jsonb end)), '{}')
+$$;
+
+-- Início e fim de um período de datas (dia inteiro, horário de Brasília)
+create or replace function public.periodo_inicio(j jsonb)
+returns timestamptz language sql immutable as $$
+  select case when nullif(j ->> 'de', '') is null then null
+              else ((j ->> 'de')::date)::timestamp at time zone 'America/Sao_Paulo' end
+$$;
+create or replace function public.periodo_fim(j jsonb)
+returns timestamptz language sql immutable as $$
+  select case when nullif(j ->> 'ate', '') is null then null
+              else ((j ->> 'ate')::date + 1)::timestamp at time zone 'America/Sao_Paulo' end
+$$;
+
+create or replace function public.negociacoes_filtradas(f jsonb)
+returns setof public.leads language sql stable set search_path = public as $$
+  select l.* from leads l
+  where
+    -- Funil
+    l.funil_id = coalesce(nullif(f ->> 'funil_id', '')::uuid, funil_padrao_id())
+    -- Responsável
+    and (coalesce(f ->> 'responsavel', 'todas') <> 'minhas' or l.vendedor_id = auth.uid())
+    and (cardinality(jsonb_textos(f -> 'responsaveis')) = 0 or l.vendedor_id::text = any (jsonb_textos(f -> 'responsaveis')))
+    -- Status
+    and (case coalesce(f ->> 'status', 'todos')
+           when 'andamento'   then l.status = 'aberto'
+           when 'vendido'     then l.status = 'ganho'
+           when 'perdido'     then l.status = 'perdido'
+           when 'pausado'     then l.pausado
+           when 'nao_pausado' then not l.pausado
+           else true end)
+    -- Caixas de seleção
+    and (not coalesce((f ->> 'sem_tarefa')::boolean, false) or l.proxima_tarefa_em is null)
+    and (not coalesce((f ->> 'esfriando')::boolean, false)
+         or coalesce(l.ultima_interacao, l.created_at) < now() - make_interval(days => coalesce((f ->> 'esfriando_dias')::int, 7)))
+    and (not coalesce((f ->> 'origem_marketing')::boolean, false) or l.origem = any (jsonb_textos(f -> 'origens_marketing')))
+    and (not coalesce((f ->> 'tarefas_atrasadas')::boolean, false) or l.proxima_tarefa_em < now())
+    -- Campos vazios
+    and (not coalesce((f -> 'campos_vazios') ? 'whatsapp', false) or (coalesce(trim(l.whatsapp), '') = '' and coalesce(trim(l.telefone), '') = ''))
+    and (not coalesce((f -> 'campos_vazios') ? 'email', false) or coalesce(trim(l.email), '') = '')
+    and (not coalesce((f -> 'campos_vazios') ? 'cidade', false) or coalesce(trim(l.cidade), '') = '')
+    and (not coalesce((f -> 'campos_vazios') ? 'estado', false) or coalesce(trim(l.estado), '') = '')
+    and (not coalesce((f -> 'campos_vazios') ? 'setor', false) or coalesce(trim(l.setor), '') = '')
+    and (not coalesce((f -> 'campos_vazios') ? 'origem', false) or coalesce(trim(l.origem), '') = '')
+    and (not coalesce((f -> 'campos_vazios') ? 'maquinas', false) or coalesce(trim(l.maquina_interesse), '') = '')
+    and (not coalesce((f -> 'campos_vazios') ? 'valor', false) or coalesce(l.valor_estimado, 0) = 0)
+    and (not coalesce((f -> 'campos_vazios') ? 'qualificacao', false) or l.qualificacao is null)
+    and (not coalesce((f -> 'campos_vazios') ? 'previsao', false) or l.previsao_fechamento is null)
+    -- Nome, qualificação e valor
+    and (coalesce(f ->> 'nome', '') = '' or l.nome ilike '%' || (f ->> 'nome') || '%')
+    and (nullif(f ->> 'qualificacao', '') is null or l.qualificacao = (f ->> 'qualificacao')::smallint)
+    and (nullif(f ->> 'valor_min', '') is null or coalesce(l.valor_estimado, 0) >= (f ->> 'valor_min')::numeric)
+    and (nullif(f ->> 'valor_max', '') is null or coalesce(l.valor_estimado, 0) <= (f ->> 'valor_max')::numeric)
+    -- Datas
+    and (periodo_inicio(f -> 'criacao') is null or l.created_at >= periodo_inicio(f -> 'criacao'))
+    and (periodo_fim(f -> 'criacao') is null or l.created_at < periodo_fim(f -> 'criacao'))
+    and (periodo_inicio(f -> 'ultimo_contato') is null or l.ultimo_contato >= periodo_inicio(f -> 'ultimo_contato'))
+    and (periodo_fim(f -> 'ultimo_contato') is null or l.ultimo_contato < periodo_fim(f -> 'ultimo_contato'))
+    and (periodo_inicio(f -> 'proxima_tarefa') is null or l.proxima_tarefa_em >= periodo_inicio(f -> 'proxima_tarefa'))
+    and (periodo_fim(f -> 'proxima_tarefa') is null or l.proxima_tarefa_em < periodo_fim(f -> 'proxima_tarefa'))
+    and (periodo_inicio(f -> 'fechamento') is null or l.fechado_em >= periodo_inicio(f -> 'fechamento'))
+    and (periodo_fim(f -> 'fechamento') is null or l.fechado_em < periodo_fim(f -> 'fechamento'))
+    and (nullif(f -> 'previsao' ->> 'de', '') is null or l.previsao_fechamento >= (f -> 'previsao' ->> 'de')::date)
+    and (nullif(f -> 'previsao' ->> 'ate', '') is null or l.previsao_fechamento <= (f -> 'previsao' ->> 'ate')::date)
+    -- Listas (empresa, fonte, produto)
+    and (cardinality(jsonb_textos(f -> 'empresas')) = 0 or l.empresa = any (jsonb_textos(f -> 'empresas')))
+    and (cardinality(jsonb_textos(f -> 'fontes')) = 0 or l.origem = any (jsonb_textos(f -> 'fontes')))
+    and (cardinality(jsonb_textos(f -> 'produtos')) = 0
+         or exists (select 1 from lead_maquinas m where m.lead_id = l.id and m.maquina = any (jsonb_textos(f -> 'produtos'))))
+    -- Campos do lead (seção "Campos personalizados")
+    and (coalesce(f ->> 'whatsapp', '') = ''
+         or regexp_replace(coalesce(l.whatsapp, '') || ' ' || coalesce(l.telefone, ''), '\D', '', 'g') like '%' || regexp_replace(f ->> 'whatsapp', '\D', '', 'g') || '%')
+    and (coalesce(f ->> 'email', '') = '' or l.email ilike '%' || (f ->> 'email') || '%')
+    and (coalesce(f ->> 'cidade', '') = '' or l.cidade ilike '%' || (f ->> 'cidade') || '%')
+    and (coalesce(f ->> 'maquinas_texto', '') = '' or l.maquina_interesse ilike '%' || (f ->> 'maquinas_texto') || '%')
+    and (cardinality(jsonb_textos(f -> 'estados')) = 0 or l.estado = any (jsonb_textos(f -> 'estados')))
+    and (cardinality(jsonb_textos(f -> 'setores')) = 0 or l.setor = any (jsonb_textos(f -> 'setores')))
+$$;
+
+-- Lista paginada (p_coluna = etapa do Funil Padrão "1".."8" ou id da etapa; nulo = todas)
+create or replace function public.negociacoes_listar(f jsonb, p_coluna text default null, p_limite int default 30, p_offset int default 0)
+returns setof public.leads language sql stable set search_path = public as $$
+  select l.* from negociacoes_filtradas(f) l
+  where p_coluna is null or coalesce(l.etapa_id::text, l.etapa::text) = p_coluna
+  order by
+    case when f ->> 'ordem' = 'az' then lower(l.nome) end asc,
+    case when f ->> 'ordem' = 'za' then lower(l.nome) end desc,
+    case when f ->> 'ordem' = 'criadas_primeiro' then l.created_at end asc,
+    case when f ->> 'ordem' = 'proxima_tarefa' then l.proxima_tarefa_em end asc nulls last,
+    case when f ->> 'ordem' = 'previsao' then l.previsao_fechamento end asc nulls last,
+    case when f ->> 'ordem' = 'contato_recente' then l.ultimo_contato end desc nulls last,
+    case when f ->> 'ordem' = 'contato_antigo' then l.ultimo_contato end asc nulls last,
+    case when f ->> 'ordem' = 'mais_qualificadas' then l.qualificacao end desc nulls last,
+    case when f ->> 'ordem' = 'menos_qualificadas' then l.qualificacao end asc nulls last,
+    case when f ->> 'ordem' = 'maior_valor' then l.valor_estimado end desc nulls last,
+    case when f ->> 'ordem' = 'menor_valor' then l.valor_estimado end asc nulls last,
+    case when f ->> 'ordem' = 'interacao_recente' then l.ultima_interacao end desc nulls last,
+    case when f ->> 'ordem' = 'interacao_antiga' then l.ultima_interacao end asc nulls last,
+    l.created_at desc, l.id
+  limit greatest(1, least(coalesce(p_limite, 30), 500)) offset greatest(coalesce(p_offset, 0), 0)
+$$;
+
+-- Quantidade e soma do valor por coluna (cabeçalho do Kanban e total)
+create or replace function public.negociacoes_resumo(f jsonb)
+returns table (coluna text, quantidade bigint, valor numeric) language sql stable set search_path = public as $$
+  select coalesce(l.etapa_id::text, l.etapa::text), count(*), coalesce(sum(l.valor_estimado), 0)
+  from negociacoes_filtradas(f) l
+  group by 1
+$$;
+
+-- Valores existentes para os campos de seleção do painel de filtros
+create or replace function public.negociacoes_opcoes(campo text, busca text default '')
+returns table (valor text, quantidade bigint) language sql stable set search_path = public as $$
+  select v, count(*) from (
+    select case campo when 'empresa' then l.empresa when 'origem' then l.origem when 'estado' then l.estado when 'setor' then l.setor end as v
+    from leads l
+    union all
+    select m.maquina from lead_maquinas m where campo = 'produto'
+  ) x
+  where v is not null and trim(v) <> '' and (coalesce(busca, '') = '' or v ilike '%' || busca || '%')
+  group by v order by count(*) desc, v limit 50
+$$;
+
+grant execute on function public.negociacoes_filtradas(jsonb), public.negociacoes_listar(jsonb, text, int, int),
+  public.negociacoes_resumo(jsonb), public.negociacoes_opcoes(text, text), public.jsonb_textos(jsonb),
+  public.periodo_inicio(jsonb), public.periodo_fim(jsonb), public.funil_padrao_id() to authenticated;

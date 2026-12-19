@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { BarChart3, BookOpen, CalendarClock, Columns3, GraduationCap, LayoutDashboard, Menu, UserCog, Users } from 'lucide-react'
+import { BarChart3, BookOpen, CalendarClock, Columns3, GraduationCap, LayoutDashboard, Menu, UserCog } from 'lucide-react'
 import { LINK_TREINAMENTO } from '../lib/material'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
@@ -48,8 +48,7 @@ export default function Layout() {
         <a className="btn-treinamento" href={LINK_TREINAMENTO} target="_blank" rel="noopener"><GraduationCap size={18} /> Treinamento</a>
         <nav className="menu">
           <NavLink to="/" end><LayoutDashboard size={18} /> Dashboard</NavLink>
-          <NavLink to="/funil"><Columns3 size={18} /> Funil de vendas</NavLink>
-          <NavLink to="/leads"><Users size={18} /> Leads</NavLink>
+          <NavLink to="/funil"><Columns3 size={18} /> Negociações</NavLink>
           <NavLink to="/agenda">
             <CalendarClock size={18} /> Follow-ups {vencidas > 0 && <span className="cont" title="Follow-ups vencidos">{vencidas}</span>}
           </NavLink>

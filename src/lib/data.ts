@@ -85,11 +85,12 @@ export interface Alertas {
 }
 
 export function alertasDoLead(l: Lead, proxima: Atividade | undefined, agora = new Date()): Alertas {
-  const aberto = l.status === 'aberto'
+  const aberto = l.status === 'aberto' && !l.pausado
+  const quando = proxima?.agendada_para ?? l.proxima_tarefa_em
   const a = {
     semAtendimento: l.etapa === 1,
-    followupVencido: !!proxima && new Date(proxima.agendada_para!) < agora,
-    semProximaAtividade: aberto && !proxima,
+    followupVencido: !!quando && new Date(quando) < agora,
+    semProximaAtividade: aberto && !quando,
     parado: aberto && prazoEstourado(l, agora),
   }
   return { ...a, algum: aberto && (a.followupVencido || a.semProximaAtividade || a.parado || (a.semAtendimento && a.parado)) }

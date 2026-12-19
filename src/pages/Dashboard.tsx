@@ -36,14 +36,14 @@ export default function Dashboard() {
     const noPeriodo = (d: string | null) => !!d && (!de || new Date(d) >= de) && (!ate || new Date(d) <= ate)
     const proximas = proximasPorLead(tarefas)
     const comProposta = new Set(propostas.map((p) => p.lead_id))
-    const vendas = atuais.filter((l) => l.etapa === 6 && noPeriodo(l.fechado_em))
-    const vendasCoorte = doPeriodo.filter((l) => l.etapa === 6).length
-    const abertos = atuais.filter((l) => l.etapa >= 1 && l.etapa <= 5)
+    const vendas = atuais.filter((l) => l.status === 'ganho' && noPeriodo(l.fechado_em))
+    const vendasCoorte = doPeriodo.filter((l) => l.status === 'ganho').length
+    const abertos = atuais.filter((l) => l.status === 'aberto')
     return {
       total: doPeriodo.length,
-      emAtendimento: doPeriodo.filter((l) => l.etapa >= 2 && l.etapa <= 5).length,
-      qualificados: doPeriodo.filter((l) => [3, 4, 5, 6, 7].includes(l.etapa)).length,
-      desqualificados: doPeriodo.filter((l) => l.etapa === 8).length,
+      emAtendimento: doPeriodo.filter((l) => l.status === 'aberto' && l.etapa !== 1).length,
+      qualificados: doPeriodo.filter((l) => l.etapa ? [3, 4, 5, 6, 7].includes(l.etapa) : l.status !== 'perdido').length,
+      desqualificados: doPeriodo.filter((l) => l.status === 'perdido').length,
       propostas: doPeriodo.filter((l) => comProposta.has(l.id)).length,
       vendas: vendas.length,
       conversao: doPeriodo.length ? vendasCoorte / doPeriodo.length : 0,

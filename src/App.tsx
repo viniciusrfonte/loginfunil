@@ -4,8 +4,8 @@ import { configurado } from './lib/supabase'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
-import Funil from './pages/Funil'
-import Leads from './pages/Leads'
+import Negociacoes from './pages/Negociacoes'
+import ConfigurarFunis from './pages/ConfigurarFunis'
 import LeadFicha from './pages/LeadFicha'
 import Agenda from './pages/Agenda'
 import Relatorios from './pages/Relatorios'
@@ -49,8 +49,9 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Dashboard />} />
-        <Route path="/funil" element={<Funil />} />
-        <Route path="/leads" element={<Leads />} />
+        <Route path="/funil" element={<Negociacoes />} />
+        <Route path="/leads" element={<Navigate to="/funil?visao=lista" replace />} />
+        <Route path="/funis" element={ehAdmin ? <ConfigurarFunis /> : <Navigate to="/funil" />} />
         <Route path="/leads/:id" element={<LeadFicha />} />
         <Route path="/agenda" element={<Agenda />} />
         <Route path="/material" element={<MaterialApoio />} />

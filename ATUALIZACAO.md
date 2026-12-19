@@ -1,51 +1,61 @@
-# Como aplicar a atualização no CRM (versão 2)
+# Como aplicar a atualização no CRM (versão 3: filtros de Negociações e funis)
 
 São dois passos e levam uns 10 minutos. Faça **primeiro o banco (Supabase)** e **depois o código (GitHub)**.
 
-## O que mudou
-
-- **Cadastro do lead:** nome, WhatsApp, e-mail, cidade, estado, setor, origem e **várias máquinas, cada uma com o seu valor**. O valor total do lead é a soma das máquinas.
-- **Vendedor automático:** o lead fica com quem cadastrou. O gestor continua podendo transferir na ficha.
-- **Campos obrigatórios por etapa:**
-  - Em qualificação: WhatsApp
-  - Em andamento: setor de atuação e origem do lead
-  - Proposta enviada: e-mail, cidade, estado e máquina(s) com valor
-- **Sem contato → Em qualificação:** a janela mostra só as boas práticas e o botão **ESTOU CIENTE**, sem tarefa obrigatória. Se o lead ainda não tiver WhatsApp, a janela pede o número.
-- **Em andamento:** a janela de movimentação não pede mais o agendamento de atividade.
-- **Venda confirmada:** abre a janela "O que fazer agora", com registrar o comprovante de pagamento e enviar as orientações e próximos passos ao cliente.
-- **Alertas de follow-up:**
-  - Em qualificação, parado 24 horas: "Fazer follow-up para qualificar o lead"
-  - Em andamento, parado 7 dias: "Hora de formalizar uma proposta"
-  - Proposta enviada, parado 7 dias: "Avançar para fechamento"
-  - Em fechamento, parado 2 dias: "A venda precisa ser efetivada"
-- **Botão Treinamento** (amarelo, no alto do menu): abre o treinamento do Funil Padrão.
-- **Material de apoio:** página nova com catálogos, tabelas de cálculos, vídeos, promoções e QR codes, igual à pasta INTERFORM do Drive, com busca.
-
 ## Passo 1. Atualizar o banco no Supabase
 
-1. Entre no Supabase e abra o projeto do CRM.
-2. Menu da esquerda: **SQL Editor → New query**.
-3. Abra o arquivo `supabase/schema.sql` desta versão, copie tudo, cole no editor e clique em **Run**.
-4. Deve aparecer **Success**.
+1. No Supabase, abra o projeto do CRM e clique em **SQL Editor → New query**.
+2. Abra o arquivo `supabase/schema.sql` desta versão, copie tudo, cole no editor e clique em **Run**.
+3. Deve aparecer **Success**. Se aparecer um aviso sobre "destructive operation", clique em **Run this query**. Esse aviso aparece porque o script troca o tipo de uma coluna, mas nenhum dado é apagado.
 
-Pode rodar com o CRM em uso: nenhum dado é apagado. As máquinas e os valores já cadastrados nos leads antigos são copiados automaticamente para a nova lista de máquinas.
+O script funciona em bancos das versões 1, 2 e 2.x. Ele cria as tabelas de funis e de filtros salvos, os campos novos, as funções de busca e os índices.
 
 ## Passo 2. Atualizar o código no GitHub (repositório `loginfunil`)
 
-1. Descompacte o `rhino-crm-v2.zip`.
+1. Descompacte o `rhino-crm-v3.zip`.
 2. No GitHub, abra o repositório **loginfunil** e clique em **Add file → Upload files**.
-3. Da pasta descompactada, arraste **as pastas `src` e `supabase`** e os arquivos `README.md` e `ATUALIZACAO.md`.
-4. Clique em **Commit changes**.
-5. A Vercel publica sozinha em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
+3. Arraste **as pastas `src` e `supabase`** e o arquivo `ATUALIZACAO.md`. Clique em **Commit changes**.
+4. A Vercel publica em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
 
-> Os arquivos com o mesmo nome são substituídos. Se alguém alterou algum arquivo de `src` direto no GitHub depois da primeira versão, essa alteração será sobrescrita. Nesse caso, me avise antes.
+Não é preciso apagar nenhum arquivo: os antigos `Funil.tsx` e `Leads.tsx` foram substituídos por versões que só redirecionam.
 
-### Arquivos alterados nesta versão
+## O que mudou
 
-- Novos: `src/components/MaquinasEditor.tsx`, `src/lib/material.ts`, `src/pages/MaterialApoio.tsx`
-- Alterados: `App.tsx`, `index.css`, `components/Cartao.tsx`, `Filtros.tsx`, `Layout.tsx`, `LeadForm.tsx`, `MoverEtapa.tsx`, `PropostaForm.tsx`, `lib/data.ts`, `lib/funil.ts`, `pages/Agenda.tsx`, `Dashboard.tsx`, `Funil.tsx`, `LeadFicha.tsx`, `Leads.tsx`, `Relatorios.tsx`, `supabase/schema.sql`
+### Tela Negociações (substitui "Funil de vendas" e "Leads")
+- Alternância **Kanban / Lista** e botão **+ Criar**.
+- **Quatro filtros no topo:**
+  - **Funil de vendas**, com o atalho "Configurar funis" para o administrador.
+  - **Responsável:** Todas, Minhas ou vários vendedores marcados, com busca e os botões Limpar e Aplicar.
+  - **Status:** Todos, Em andamento, Vendido, Perdido, Pausado ou Não pausado.
+  - **Ordenação**, com 14 opções.
+- **Botão Filtros (N)**, que abre o painel lateral:
+  - **Filtros salvos** e **predefinidos**, com os botões Editar, Excluir e Criar.
+  - Caixas para negociações **sem tarefa**, **esfriando** (com o número de dias configurável), **origem Marketing/Site** e **tarefas atrasadas**.
+  - Campos vazios, status, nome, qualificação e valor total (com máscara R$).
+  - **Cinco datas**, cada uma com atalhos e período personalizado.
+  - Empresa, Campanha, Fonte e Produto.
+  - Seção **Campos personalizados:** WhatsApp, Máquina(s), Cidade, E-mail, Estado e Setor.
+- **Chips** mostram o total de negociações e cada filtro ativo, com ✕ para remover.
+- Os filtros ficam na **URL** (dá para mandar o link) e são lembrados no navegador de cada usuário.
+- O cabeçalho de cada coluna mostra a **quantidade e a soma do valor** já filtradas.
+- Os cartões carregam aos poucos conforme você rola a coluna, então ela aguenta centenas de negociações.
+- **Toda a filtragem é feita no banco de dados** (funções `negociacoes_listar` e `negociacoes_resumo`).
+- A **Lista** usa os mesmos filtros, tem paginação e exporta para Excel.
+
+### Funis
+- Tela **Configurar funis** (somente administrador): cria funis com etapas próprias. Cada etapa tem nome, cor, posição e um tipo: Em andamento, Venda ou Perda. A perda exige justificativa.
+- Nos funis novos, a negociação pode ir para qualquer etapa. **O Funil Padrão continua com todas as regras do Método Rhino** e não pode ser alterado.
+
+### Campos novos na negociação
+- **Qualificação** de 1 a 5:
+  - 5 Proposta Fechada (Quente)
+  - 4 Finalizando negociação (Morno)
+  - 3 Em análise (Esquentando)
+  - 2 Proposta Enviada (Frio)
+  - 1 Lead Frio (Sem interesse)
+- **Previsão de fechamento.**
+- **Pausar / Retomar** a negociação, na ficha. Negociação pausada não gera alerta de follow-up.
 
 ## Onde mudar no futuro
-
-- **Lista de máquinas sugeridas, prazos e mensagens dos alertas, boas práticas e orientações de venda:** `src/lib/funil.ts`
-- **Material de apoio (incluir ou remover arquivos do Drive):** `src/lib/material.ts`. As instruções estão no topo do arquivo.
+- Ordenações, status, qualificações, atalhos de datas, filtros predefinidos e origens de Marketing: `src/lib/filtros.ts`
+- Regras de busca no banco: função `negociacoes_filtradas` em `supabase/schema.sql`

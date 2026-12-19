@@ -13,6 +13,8 @@ CRM comercial próprio da Rhino Máquinas, baseado no **Funil Padrão** (8 etapa
 ## Funcionalidades
 
 - **Dashboard:** leads recebidos, em atendimento, qualificados, desqualificados, com proposta, vendas, conversão, valor em aberto, valor vendido, sem atendimento e retorno atrasado. Filtros por período, vendedor, produto, origem e etapa.
+- **Negociações (Kanban e Lista):** filtros no estilo RD Station (funil, responsável, status, ordenação, painel lateral com filtros avançados e filtros salvos). Toda a filtragem roda no banco (`negociacoes_listar`, `negociacoes_resumo`), e o estado fica na URL. Veja `src/lib/filtros.ts`.
+- **Funis:** além do Funil Padrão (Método Rhino), o administrador cria funis com etapas livres em Configurar funis.
 - **Funil (Kanban):** arrastar e soltar entre as etapas. O CRM confere os critérios do Funil Padrão e mostra o que falta, com os campos para preencher na hora.
 - **Leads:** cadastro completo, busca, filtros, paginação e exportação para Excel.
 - **Ficha do cliente:** dados, qualificação (perguntas do treinamento, sinais de lead quente, classificação), linha do tempo, propostas, histórico de alterações, próximas atividades, botão de WhatsApp e transferência entre vendedores.
@@ -51,6 +53,8 @@ src/components/          Formulários, janela de mudança de etapa, cartões, fi
 | `leads` | Cliente e oportunidade, etapa, qualificação, fechamento e perda |
 | `atividades` | Contatos realizados (ligação, WhatsApp, e-mail, reunião, visita, anotação) e tarefas agendadas |
 | `propostas` | Propostas comerciais (produto, configuração, valor, data) |
+| `funis`, `funil_etapas` | Funis de vendas e as etapas dos funis criados pelo usuário |
+| `saved_filters` | Filtros salvos (de cada usuário, ou compartilhados com a equipe) |
 | `lead_maquinas` | Máquinas de cada lead, com o valor de cada uma (o total vai para o lead) |
 | `historico_etapas` | Toda mudança de etapa, com usuário e data |
 | `lead_alteracoes` | Auditoria de alterações de dados (antes e depois) |

@@ -24,9 +24,19 @@ export interface Lead {
   produto_interesse: string | null
   maquina_interesse: string | null
   valor_estimado: number | null
-  etapa: number
+  funil_id: string
+  /** Etapa do Funil Padrão (1 a 8). Nulo em outros funis. */
+  etapa: number | null
+  /** Etapa de outros funis. Nulo no Funil Padrão. */
+  etapa_id: string | null
   etapa_anterior: number | null
+  etapa_anterior_id: string | null
   etapa_desde: string
+  pausado: boolean
+  qualificacao: number | null
+  previsao_fechamento: string | null
+  proxima_tarefa_em: string | null
+  ultima_interacao: string | null
   status: 'aberto' | 'ganho' | 'perdido'
   vendedor_id: string
   criado_por: string | null
@@ -76,7 +86,9 @@ export interface HistoricoEtapa {
   id: string
   lead_id: string
   de: number | null
-  para: number
+  para: number | null
+  de_etapa_id: string | null
+  para_etapa_id: string | null
   observacao: string | null
   usuario_id: string | null
   created_at: string

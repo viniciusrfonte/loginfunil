@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, CalendarPlus, Check, FilePlus2, MessageCircle, MessageSquarePlus, Pencil, Phone, Repeat, Trash2 } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, Check, FilePlus2, MessageCircle, MessageSquarePlus, PauseCircle, Pencil, Phone, PlayCircle, Repeat, Trash2 } from 'lucide-react'
+import MoverEtapaLivre from '../components/MoverEtapaLivre'
+import { useFunis, type Coluna } from '../lib/funis'
+import { QUALIFICACOES, rotuloQualificacao } from '../lib/filtros'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { useAuth, useNomeUsuario } from '../lib/auth'
 import { alertasDoLead, carregarMaquinas, proximasPorLead } from '../lib/data'
@@ -20,7 +23,7 @@ const NOMES_CAMPOS: Record<string, string> = {
   nome: 'Nome', empresa: 'Empresa', cnpj: 'CNPJ', telefone: 'Telefone', whatsapp: 'WhatsApp', email: 'E-mail', cidade: 'Cidade', estado: 'Estado',
   setor: 'Setor', origem: 'Origem', produto_interesse: 'Interesse', maquina_interesse: 'Máquinas', valor_estimado: 'Valor total', etapa: 'Etapa',
   vendedor_id: 'Vendedor', necessidade_confirmada: 'Necessidade confirmada', uso_maquina: 'Uso da máquina', respostas: 'Respostas',
-  sinais_quentes: 'Sinais de lead quente', classificacao: 'Classificação', cliente_pediu_proposta: 'Pediu proposta', decidiu_compra: 'Decidiu compra',
+  sinais_quentes: 'Sinais de lead quente', classificacao: 'Classificação', qualificacao: 'Qualificação', previsao_fechamento: 'Previsão de fechamento', pausado: 'Pausada', etapa_id: 'Etapa', cliente_pediu_proposta: 'Pediu proposta', decidiu_compra: 'Decidiu compra',
   dados_contrato_solicitados: 'Dados de contrato solicitados', pedido_assinado: 'Pedido assinado', pagamento_confirmado: 'Pagamento/financiamento',
   motivo_espera: 'Motivo da espera', justificativa_perda: 'Justificativa', anotacao_perda: 'Anotação da perda',
 }
@@ -32,6 +35,7 @@ export default function LeadFicha() {
   const nav = useNavigate()
   const { ehGestao, ehAdmin, usuarios } = useAuth()
   const nomeUsuario = useNomeUsuario()
+  const { colunasDe, etapaDoLead, nomeFunil } = useFunis()
   const [lead, setLead] = useState<Lead | null>(null)
   const [atividades, setAtividades] = useState<Atividade[]>([])
   const [propostas, setPropostas] = useState<Proposta[]>([])
@@ -40,7 +44,7 @@ export default function LeadFicha() {
   const [maquinas, setMaquinas] = useState<MaquinaLead[]>([])
   const [erro, setErro] = useState('')
   const [aba, setAba] = useState<Aba>('resumo')
-  const [modal, setModal] = useState<null | 'editar' | 'registrar' | 'agendar' | 'proposta' | 'transferir' | { mover: number } | { concluir: Atividade }>(null)
+  const [modal, setModal] = useState<null | 'editar' | 'registrar' | 'agendar' | 'proposta' | 'transferir' | { mover: number } | { moverLivre: Coluna } | { concluir: Atividade }>(null)
 
   const carregar = useCallback(async () => {
     const [l, a, p, h, al, mq] = await Promise.all([
@@ -71,7 +75,10 @@ export default function LeadFicha() {
   if (erro) return <div className="erro-box">{erro}</div>
   if (!lead) return <div className="carregando">Carregando…</div>
 
-  const e = etapa(lead.etapa)
+  const padrao = !!lead.etapa
+  const e = padrao ? etapa(lead.etapa!) : null
+  const colunasLivres = padrao ? [] : colunasDe(lead.funil_id)
+  const atualLivre = etapaDoLead(lead)
   const proxima = proximasPorLead(pendentes).get(lead.id)
   const al = alertasDoLead(lead, proxima)
   const zap = linkWhatsApp(lead.whatsapp || lead.telefone)
@@ -88,7 +95,7 @@ export default function LeadFicha() {
     if (!confirm('Excluir este lead definitivamente? Todo o histórico será apagado. Esta ação não pode ser desfeita.')) return
     const { error } = await supabase.from('leads').delete().eq('id', lead!.id)
     if (error) alert(mensagemErro(error))
-    else nav('/leads')
+    else nav('/funil?visao=lista')
   }
 
   return (
@@ -97,33 +104,51 @@ export default function LeadFicha() {
         <button className="btn link" onClick={() => nav(-1)} aria-label="Voltar"><ArrowLeft size={20} /></button>
         <div style={{ marginRight: 'auto', minWidth: 0 }}>
           <h1>{lead.nome}</h1>
-          <div className="sub">{[lead.empresa, lead.cidade && `${lead.cidade}${lead.estado ? '/' + lead.estado : ''}`].filter(Boolean).join(' · ') || 'Sem empresa'}</div>
+          <div className="sub">{[nomeFunil(lead.funil_id), lead.empresa, lead.cidade && `${lead.cidade}${lead.estado ? '/' + lead.estado : ''}`].filter(Boolean).join(' · ')}</div>
         </div>
+        {lead.pausado && <span className="tag amarelo"><PauseCircle size={13} /> Pausada</span>}
         {zap && <a className="btn zap" href={zap} target="_blank" rel="noopener"><MessageCircle size={16} /> WhatsApp</a>}
         {lead.telefone && <a className="btn" href={`tel:${lead.telefone.replace(/[^\d+]/g, '')}`}><Phone size={16} /> Ligar</a>}
         <button className="btn" onClick={() => setModal('editar')}><Pencil size={16} /> Editar</button>
       </div>
 
       <div className="card card-pad" style={{ marginBottom: 16 }}>
-        <div className="etapas-barra">
-          {ETAPAS.filter((x) => !x.saida || x.id === lead.etapa).map((x) => (
-            <span key={x.id} className={`${x.id === lead.etapa ? 'atual' : ''} ${x.id < lead.etapa && !e.saida ? 'feita' : ''} ${x.id === lead.etapa && x.saida ? 'saida' + x.id : ''}`}>
-              {x.id}. {x.nome}
-            </span>
-          ))}
-        </div>
+        {padrao ? (
+          <div className="etapas-barra">
+            {ETAPAS.filter((x) => !x.saida || x.id === lead.etapa).map((x) => (
+              <span key={x.id} className={`${x.id === lead.etapa ? 'atual' : ''} ${x.id < lead.etapa! && !e!.saida ? 'feita' : ''} ${x.id === lead.etapa && x.saida ? 'saida' + x.id : ''}`}>
+                {x.id}. {x.nome}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <div className="etapas-barra">
+            {colunasLivres.map((c) => <span key={c.chave} className={c.chave === lead.etapa_id ? 'atual' : ''} style={c.chave === lead.etapa_id ? { background: c.cor } : undefined}>{c.nome}</span>)}
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
-          <span className="sub" style={{ marginTop: 0 }}>Nesta etapa {tempoRelativo(lead.etapa_desde)}{e.prazoHoras !== null ? ` · alerta após ${e.prazoTexto} parado` : ''}</span>
-          {al.parado && <span className="tag laranja"><b>Atenção:</b>&nbsp;{e.alerta}</span>}
+          <span className="sub" style={{ marginTop: 0 }}>Nesta etapa {tempoRelativo(lead.etapa_desde)}{e && e.prazoHoras !== null ? ` · alerta após ${e.prazoTexto} parado` : ''}</span>
+          {al.parado && e && <span className="tag laranja"><b>Atenção:</b>&nbsp;{e.alerta}</span>}
           {al.followupVencido && <span className="tag vermelho">Follow-up vencido</span>}
           {al.semProximaAtividade && <span className="tag amarelo">Sem próxima atividade</span>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {destinosPermitidos(lead).map((d) => (
-              <button key={d} className={`btn peq ${d === lead.etapa + 1 ? 'pri' : ''} ${d === 8 ? 'perigo' : ''}`} onClick={() => setModal({ mover: d })}>
-                {d < lead.etapa && lead.etapa <= 5 ? '← ' : d === lead.etapa_anterior && lead.etapa === 8 ? 'Reabrir: ' : '→ '}
+            {lead.status === 'aberto' && (
+              <button className="btn peq" onClick={() => salvarParcial({ pausado: !lead.pausado })}>
+                {lead.pausado ? <><PlayCircle size={14} /> Retomar</> : <><PauseCircle size={14} /> Pausar</>}
+              </button>
+            )}
+            {padrao && destinosPermitidos(lead).map((d) => (
+              <button key={d} className={`btn peq ${d === lead.etapa! + 1 ? 'pri' : ''} ${d === 8 ? 'perigo' : ''}`} onClick={() => setModal({ mover: d })}>
+                {d < lead.etapa! && lead.etapa! <= 5 ? '← ' : d === lead.etapa_anterior && lead.etapa === 8 ? 'Reabrir: ' : '→ '}
                 {etapa(d).nome}
               </button>
             ))}
+            {!padrao && (
+              <select className="inp" style={{ width: 'auto', padding: '5px 8px' }} value="" onChange={(ev) => { const c = colunasLivres.find((x) => x.chave === ev.target.value); if (c) setModal({ moverLivre: c }) }}>
+                <option value="">Mover para… (atual: {atualLivre.nome})</option>
+                {colunasLivres.filter((c) => c.chave !== lead.etapa_id).map((c) => <option key={c.chave} value={c.chave}>{c.nome}</option>)}
+              </select>
+            )}
           </span>
         </div>
       </div>
@@ -149,7 +174,15 @@ export default function LeadFicha() {
               </dl>
               <dl className="dados">
                 <dt>Vendedor</dt><dd>{nomeUsuario(lead.vendedor_id)}</dd>
-                <dt>Classificação</dt><dd>{lead.classificacao ? <span className="tag" style={{ color: CLASSIFICACOES[lead.classificacao].cor }}>{CLASSIFICACOES[lead.classificacao].label}</span> : '—'}</dd>
+                <dt>Qualificação</dt><dd>
+                  <select className="inp" style={{ padding: '3px 6px', color: rotuloQualificacao(lead.qualificacao)?.cor }} value={lead.qualificacao ?? ''} onChange={(ev) => salvarParcial({ qualificacao: ev.target.value ? Number(ev.target.value) : null })}>
+                    <option value="">Não informada</option>
+                    {QUALIFICACOES.map((q) => <option key={q.valor} value={q.valor}>{q.valor} · {q.rotulo}</option>)}
+                  </select>
+                </dd>
+                <dt>Previsão</dt><dd>
+                  <input className="inp" type="date" style={{ padding: '3px 6px' }} value={lead.previsao_fechamento ?? ''} onChange={(ev) => salvarParcial({ previsao_fechamento: ev.target.value || null })} />
+                </dd>
                 <dt>Entrada</dt><dd>{fmtDataHora(lead.created_at)}</dd>
                 <dt>Último contato</dt><dd>{fmtDataHora(lead.ultimo_contato)}</dd>
                 <dt>Valor total</dt><dd><b>{fmtMoeda(lead.valor_estimado)}</b></dd>
@@ -164,7 +197,7 @@ export default function LeadFicha() {
                 )}
               </div>
               {lead.etapa === 7 && <div className="aviso-box larga" style={{ gridColumn: '1/-1' }}><b>Motivo da espera:</b> {lead.motivo_espera}</div>}
-              {lead.etapa === 8 && <div className="erro-box" style={{ gridColumn: '1/-1' }}><b>Motivo de perda:</b> {lead.justificativa_perda}{lead.anotacao_perda ? ` · ${lead.anotacao_perda}` : ''}</div>}
+              {lead.status === 'perdido' && <div className="erro-box" style={{ gridColumn: '1/-1' }}><b>Motivo de perda:</b> {lead.justificativa_perda}{lead.anotacao_perda ? ` · ${lead.anotacao_perda}` : ''}</div>}
               <div style={{ gridColumn: '1/-1' }}>
                 <h3 style={{ marginBottom: 8 }}>Proposta e fechamento</h3>
                 <div className="grid g2">
@@ -187,7 +220,7 @@ export default function LeadFicha() {
           {aba === 'qualificacao' && <Anotacao leadId={lead.id} aoSalvar={carregar} irParaTimeline={() => setAba('timeline')} />}
 
           {aba === 'timeline' && (
-            <Timeline atividades={atividades} historico={historico} propostas={propostas} nomeUsuario={nomeUsuario} concluir={(t) => setModal({ concluir: t })} />
+            <Timeline atividades={atividades} historico={historico} propostas={propostas} nomeUsuario={nomeUsuario} concluir={(t) => setModal({ concluir: t })} nomeEtapa={(n, id) => etapaDoLead({ etapa: n, etapa_id: id }).nome} />
           )}
 
           {aba === 'propostas' && (
@@ -282,6 +315,7 @@ export default function LeadFicha() {
       {modal === 'registrar' && <AtividadeForm leadId={lead.id} modo="registrar" aoFechar={fechar} aoSalvar={salvo} />}
       {modal === 'agendar' && <AtividadeForm leadId={lead.id} modo="agendar" aoFechar={fechar} aoSalvar={salvo} />}
       {modal === 'proposta' && <PropostaForm lead={lead} maquinas={maquinas} aoFechar={fechar} aoSalvar={salvo} />}
+      {modal && typeof modal === 'object' && 'moverLivre' in modal && <MoverEtapaLivre lead={lead} destino={modal.moverLivre} aoFechar={fechar} aoMover={salvo} />}
       {modal && typeof modal === 'object' && 'mover' in modal && <MoverEtapa lead={lead} destino={modal.mover} aoFechar={fechar} aoMover={salvo} />}
       {modal && typeof modal === 'object' && 'concluir' in modal && <ConcluirTarefa tarefa={modal.concluir} aoFechar={fechar} aoSalvar={salvo} />}
       {modal === 'transferir' && (
@@ -294,7 +328,7 @@ export default function LeadFicha() {
 function valorLegivel(campo: string, v: unknown, nomeUsuario: (id: string) => string): string {
   if (v === null || v === undefined || v === '') return '—'
   if (campo === 'vendedor_id') return nomeUsuario(String(v))
-  if (campo === 'etapa') return etapa(Number(v)).nome
+  if (campo === 'etapa') return etapa(Number(v))?.nome ?? String(v)
   if (campo === 'classificacao') return CLASSIFICACOES[String(v)]?.label ?? String(v)
   if (typeof v === 'boolean') return v ? 'Sim' : 'Não'
   if (Array.isArray(v)) return v.join(', ') || '—'
@@ -337,15 +371,16 @@ function Anotacao({ leadId, aoSalvar, irParaTimeline }: { leadId: string; aoSalv
   )
 }
 
-function Timeline({ atividades, historico, propostas, nomeUsuario, concluir }: {
+function Timeline({ atividades, historico, propostas, nomeUsuario, concluir, nomeEtapa }: {
   atividades: Atividade[]; historico: HistoricoEtapa[]; propostas: Proposta[]; nomeUsuario: (id: string) => string; concluir: (t: Atividade) => void
+  nomeEtapa: (n: number | null, id: string | null) => string
 }) {
   type Item = { data: string; tipo: 'atividade' | 'etapa' | 'proposta' | 'tarefa'; titulo: string; texto?: string | null; por: string | null; tarefa?: Atividade }
   const itens: Item[] = [
     ...atividades.map((a): Item => a.concluida_em
       ? { data: a.concluida_em, tipo: 'atividade', titulo: TIPOS_ATIVIDADE[a.tipo], texto: a.descricao, por: a.usuario_id }
       : { data: a.created_at, tipo: 'tarefa', titulo: `${TIPOS_ATIVIDADE[a.tipo]} agendada para ${fmtDataHora(a.agendada_para)}`, texto: a.descricao, por: a.usuario_id, tarefa: a }),
-    ...historico.map((h): Item => ({ data: h.created_at, tipo: 'etapa', titulo: h.de ? `${etapa(h.de).nome} → ${etapa(h.para).nome}` : `Entrou em ${etapa(h.para).nome}`, texto: h.observacao, por: h.usuario_id })),
+    ...historico.map((h): Item => ({ data: h.created_at, tipo: 'etapa', titulo: h.de || h.de_etapa_id ? `${nomeEtapa(h.de, h.de_etapa_id)} → ${nomeEtapa(h.para, h.para_etapa_id)}` : `Entrou em ${nomeEtapa(h.para, h.para_etapa_id)}`, texto: h.observacao, por: h.usuario_id })),
     ...propostas.map((p): Item => ({ data: p.created_at, tipo: 'proposta', titulo: `Proposta: ${p.produto} · ${fmtMoeda(p.valor)}`, texto: p.configuracao, por: p.usuario_id })),
   ].sort((a, b) => b.data.localeCompare(a.data))
 
