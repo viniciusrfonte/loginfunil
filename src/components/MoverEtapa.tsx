@@ -51,9 +51,10 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
       maquinas: maquinas.filter((m) => m.maquina.trim()),
       tarefaFuturaPendente: ctx.tarefaFuturaPendente || !!retorno.quando,
     }
-    const base = requisitosEtapa(leadVirtual, destino, ctx)
+    // O que já estava preenchido ANTES de abrir a janela (os campos digitados aqui não escondem o campo)
+    const base = requisitosEtapa(lead, destino, ctx)
     return requisitosEtapa(leadVirtual, destino, virtual).map((r) => ({ ...r, jaOk: base.find((b) => b.chave === r.chave)?.ok }))
-  }, [ctx, validar, leadVirtual, destino, maquinas, retorno])
+  }, [ctx, validar, lead, leadVirtual, destino, maquinas, retorno])
 
   const faltando = reqs.filter((r) => !r.ok)
   const e = etapa(destino)
@@ -126,13 +127,13 @@ export default function MoverEtapa({ lead, destino, aoFechar, aoMover }: { lead:
               {BOAS_PRATICAS_PRIMEIRO_CONTATO.map((b) => <li key={b}>{b}</li>)}
             </ul>
           </div>
-          {ctx && req && !req.ok && (
+          {ctx && req && !req.jaOk && (
             <label className="campo">
               <span>WhatsApp do cliente (obrigatório em Qualificação)</span>
               <input className="inp" type="tel" value={(leadVirtual.whatsapp as string) ?? ''} onChange={(ev) => setCampo('whatsapp', ev.target.value)} />
             </label>
           )}
-          {ctx && req?.ok && !campos.whatsapp && <div className="sub" style={{ margin: 0 }}>WhatsApp: {lead.whatsapp || lead.telefone}</div>}
+          {ctx && req?.jaOk && <div className="sub" style={{ margin: 0 }}>WhatsApp: {lead.whatsapp || lead.telefone}</div>}
           {erro && <div className="erro-box">{erro}</div>}
         </div>
       </Modal>

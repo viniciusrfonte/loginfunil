@@ -5,7 +5,7 @@ import { supabase, mensagemErro } from '../lib/supabase'
 import { useAuth, useNomeUsuario } from '../lib/auth'
 import { alertasDoLead, carregarMaquinas, proximasPorLead } from '../lib/data'
 import {
-  CLASSIFICACOES, destinosPermitidos, ETAPAS, etapa, type MaquinaLead, PERGUNTAS_ANDAMENTO, PERGUNTAS_QUALIFICACAO, SINAIS_QUENTES, TIPOS_ATIVIDADE, type Pergunta,
+  CLASSIFICACOES, destinosPermitidos, ETAPAS, etapa, type MaquinaLead, TIPOS_ATIVIDADE,
 } from '../lib/funil'
 import { fmtData, fmtDataHora, fmtMoeda, linkWhatsApp, tempoRelativo } from '../lib/format'
 import type { Alteracao, Atividade, HistoricoEtapa, Lead, Proposta } from '../lib/types'
@@ -131,7 +131,7 @@ export default function LeadFicha() {
       <div className="ficha">
         <div className="card card-pad">
           <div className="abas">
-            {([['resumo', 'Dados'], ['qualificacao', 'Qualificação'], ['timeline', 'Linha do tempo'], ['propostas', `Propostas (${propostas.length})`], ['alteracoes', 'Histórico de alterações']] as [Aba, string][]).map(([k, t]) => (
+            {([['resumo', 'Dados'], ['qualificacao', 'Qualificação'], ['timeline', 'Linha do tempo'], ['propostas', 'Propostas'], ['alteracoes', 'Histórico de alterações']] as [Aba, string][]).map(([k, t]) => (
               <button key={k} className={aba === k ? 'on' : ''} onClick={() => setAba(k)}>{t}</button>
             ))}
           </div>
@@ -184,7 +184,7 @@ export default function LeadFicha() {
             </div>
           )}
 
-          {aba === 'qualificacao' && <Qualificacao lead={lead} salvar={salvarParcial} />}
+          {aba === 'qualificacao' && <Anotacao leadId={lead.id} aoSalvar={carregar} irParaTimeline={() => setAba('timeline')} />}
 
           {aba === 'timeline' && (
             <Timeline atividades={atividades} historico={historico} propostas={propostas} nomeUsuario={nomeUsuario} concluir={(t) => setModal({ concluir: t })} />
@@ -192,14 +192,34 @@ export default function LeadFicha() {
 
           {aba === 'propostas' && (
             <>
-              <button className="btn pri peq" style={{ marginBottom: 12 }} onClick={() => setModal('proposta')}><FilePlus2 size={15} /> Registrar proposta</button>
-              {propostas.length === 0 ? <div className="vazio">Nenhuma proposta registrada.</div> : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <h3 style={{ flex: 1, margin: 0 }}>Máquinas e valores do cadastro</h3>
+                <button className="btn peq" onClick={() => setModal('editar')}><Pencil size={14} /> Editar máquinas</button>
+              </div>
+              {maquinas.length === 0 ? (
+                <div className="aviso-box" style={{ marginBottom: 16 }}>Nenhuma máquina cadastrada. Clique em “Editar máquinas” para adicionar as máquinas e os valores da proposta.</div>
+              ) : (
+                <div className="tabela-wrap" style={{ marginBottom: 16 }}>
+                  <table className="tabela">
+                    <thead><tr><th>Máquina</th><th className="num">Valor</th></tr></thead>
+                    <tbody>
+                      {maquinas.map((m) => <tr key={m.id}><td>{m.maquina}</td><td className="num">{fmtMoeda(m.valor)}</td></tr>)}
+                      <tr><td><b>Total da proposta</b></td><td className="num"><b>{fmtMoeda(maquinas.reduce((t, m) => t + Number(m.valor || 0), 0))}</b></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <h3 style={{ flex: 1, margin: 0 }}>Propostas enviadas ({propostas.length})</h3>
+                <button className="btn pri peq" disabled={maquinas.length === 0} onClick={() => setModal('proposta')}><FilePlus2 size={15} /> Registrar envio da proposta</button>
+              </div>
+              {propostas.length === 0 ? <div className="vazio">Nenhum envio registrado ainda.</div> : (
                 <div className="tabela-wrap">
                   <table className="tabela">
-                    <thead><tr><th>Enviada em</th><th>Produto</th><th>Configuração</th><th className="num">Valor</th><th>Por</th></tr></thead>
+                    <thead><tr><th>Enviada em</th><th>Máquinas</th><th className="num">Valor</th><th>Por</th></tr></thead>
                     <tbody>
                       {propostas.map((p) => (
-                        <tr key={p.id}><td>{fmtData(p.enviada_em + 'T12:00:00')}</td><td>{p.produto}</td><td style={{ whiteSpace: 'pre-wrap' }}>{[p.configuracao, p.observacoes].filter(Boolean).join('\n') || '—'}</td><td className="num">{fmtMoeda(p.valor)}</td><td>{nomeUsuario(p.usuario_id)}</td></tr>
+                        <tr key={p.id}><td>{fmtData(p.enviada_em + 'T12:00:00')}</td><td style={{ whiteSpace: 'pre-wrap' }}>{[p.configuracao || p.produto, p.observacoes].filter(Boolean).join('\n')}</td><td className="num">{fmtMoeda(p.valor)}</td><td>{nomeUsuario(p.usuario_id)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -261,7 +281,7 @@ export default function LeadFicha() {
       {modal === 'editar' && <LeadForm lead={lead} aoFechar={fechar} aoSalvar={salvo} />}
       {modal === 'registrar' && <AtividadeForm leadId={lead.id} modo="registrar" aoFechar={fechar} aoSalvar={salvo} />}
       {modal === 'agendar' && <AtividadeForm leadId={lead.id} modo="agendar" aoFechar={fechar} aoSalvar={salvo} />}
-      {modal === 'proposta' && <PropostaForm lead={lead} aoFechar={fechar} aoSalvar={salvo} />}
+      {modal === 'proposta' && <PropostaForm lead={lead} maquinas={maquinas} aoFechar={fechar} aoSalvar={salvo} />}
       {modal && typeof modal === 'object' && 'mover' in modal && <MoverEtapa lead={lead} destino={modal.mover} aoFechar={fechar} aoMover={salvo} />}
       {modal && typeof modal === 'object' && 'concluir' in modal && <ConcluirTarefa tarefa={modal.concluir} aoFechar={fechar} aoSalvar={salvo} />}
       {modal === 'transferir' && (
@@ -282,66 +302,37 @@ function valorLegivel(campo: string, v: unknown, nomeUsuario: (id: string) => st
   return String(v)
 }
 
-function Qualificacao({ lead, salvar }: { lead: Lead; salvar: (d: Partial<Lead>) => Promise<void> }) {
-  const [respostas, setRespostas] = useState<Record<string, string>>(lead.respostas ?? {})
-  const [uso, setUso] = useState(lead.uso_maquina ?? '')
+function Anotacao({ leadId, aoSalvar, irParaTimeline }: { leadId: string; aoSalvar: () => Promise<void> | void; irParaTimeline: () => void }) {
+  const [texto, setTexto] = useState('')
   const [salvando, setSalvando] = useState(false)
-  const alterado = JSON.stringify(respostas) !== JSON.stringify(lead.respostas ?? {}) || uso !== (lead.uso_maquina ?? '')
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState(false)
 
-  const bloco = (titulo: string, perguntas: Pergunta[]) => (
-    <div style={{ marginBottom: 18 }}>
-      <h3>{titulo}</h3>
-      {perguntas.map((p) => (
-        <div key={p.id} className="pergunta">
-          <p>{p.texto}</p>
-          <textarea className="inp" style={{ minHeight: 44 }} value={respostas[p.id] ?? ''} onChange={(e) => setRespostas({ ...respostas, [p.id]: e.target.value })} />
-        </div>
-      ))}
-    </div>
-  )
-
-  async function gravar() {
+  async function adicionar() {
+    if (!texto.trim()) return
+    setErro('')
     setSalvando(true)
-    await salvar({ respostas, uso_maquina: uso.trim() || null })
+    const { error } = await supabase.from('atividades').insert({ lead_id: leadId, tipo: 'nota', descricao: texto.trim(), concluida_em: new Date().toISOString() })
     setSalvando(false)
+    if (error) return setErro(mensagemErro(error))
+    setTexto('')
+    setOk(true)
+    setTimeout(() => setOk(false), 2500)
+    await aoSalvar()
   }
 
-  const sinais = lead.sinais_quentes ?? []
   return (
-    <div>
-      <div className="grid g2" style={{ marginBottom: 16 }}>
-        <div className="card card-pad" style={{ background: '#fafcfb' }}>
-          <h3 style={{ marginBottom: 8 }}>Necessidade</h3>
-          <label className="check">
-            <input type="checkbox" checked={lead.necessidade_confirmada} onChange={(e) => salvar({ necessidade_confirmada: e.target.checked })} />
-            <span>Cliente confirmou necessidade real de máquina</span>
-          </label>
-          <label className="campo" style={{ marginTop: 8 }}><span>Para que vai usar</span><input className="inp" value={uso} onChange={(e) => setUso(e.target.value)} /></label>
-        </div>
-        <div className="card card-pad" style={{ background: '#fafcfb' }}>
-          <h3 style={{ marginBottom: 8 }}>Sinais de lead quente</h3>
-          {SINAIS_QUENTES.map((s) => (
-            <label key={s} className="check" style={{ marginBottom: 4 }}>
-              <input type="checkbox" checked={sinais.includes(s)} onChange={(e) => salvar({ sinais_quentes: e.target.checked ? [...sinais, s] : sinais.filter((x) => x !== s) })} />
-              <span>{s}</span>
-            </label>
-          ))}
-        </div>
+    <div className="grid" style={{ maxWidth: 680 }}>
+      <label className="campo">
+        <span>Anotação</span>
+        <textarea className="inp" style={{ minHeight: 120 }} value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="Ex.: trabalha com móveis planejados, corta hoje na seccionadora, quer máquina até março, decisão com o sócio…" />
+      </label>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button className="btn pri" onClick={adicionar} disabled={!texto.trim() || salvando}>{salvando ? 'Salvando…' : 'Adicionar anotação'}</button>
+        {ok && <span className="tag verde">Anotação adicionada à linha do tempo</span>}
+        <button className="btn link" onClick={irParaTimeline}>Ver linha do tempo →</button>
       </div>
-      <div className="card card-pad" style={{ background: '#fafcfb', marginBottom: 16 }}>
-        <h3 style={{ marginBottom: 8 }}>Classificação do lead</h3>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {Object.entries(CLASSIFICACOES).map(([k, c]) => (
-            <button key={k} className="btn peq" style={lead.classificacao === k ? { background: c.cor, borderColor: c.cor, color: '#fff' } : undefined} onClick={() => salvar({ classificacao: lead.classificacao === k ? null : (k as Lead['classificacao']) })}>
-              {c.label}
-            </button>
-          ))}
-        </div>
-        <p className="sub" style={{ marginBottom: 0 }}>Classifique com base nas respostas abaixo (maturidade, interesse e capacidade de investimento).</p>
-      </div>
-      {bloco('Em qualificação: o básico', PERGUNTAS_QUALIFICACAO)}
-      {bloco('Em andamento: entender o negócio', PERGUNTAS_ANDAMENTO)}
-      <button className="btn pri" disabled={!alterado || salvando} onClick={gravar}>{salvando ? 'Salvando…' : 'Salvar respostas'}</button>
+      {erro && <div className="erro-box">{erro}</div>}
     </div>
   )
 }
