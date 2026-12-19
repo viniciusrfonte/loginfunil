@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { BarChart3, BookOpen, CalendarClock, Columns3, GraduationCap, LayoutDashboard, Menu, UserCog } from 'lucide-react'
+import { BarChart3, Bell, BookOpen, Bot, CalendarClock, Columns3, GraduationCap, LayoutDashboard, Menu, Settings } from 'lucide-react'
 import { LINK_TREINAMENTO } from '../lib/material'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
@@ -13,6 +13,7 @@ export default function Layout() {
   const [aberta, setAberta] = useState(false)
   const [vencidas, setVencidas] = useState(0)
   const [trocarSenha, setTrocarSenha] = useState(false)
+  const [naoLidas, setNaoLidas] = useState(0)
   const loc = useLocation()
 
   useEffect(() => setAberta(false), [loc.pathname])
@@ -26,12 +27,16 @@ export default function Layout() {
         .is('concluida_em', null)
         .lt('agendada_para', new Date().toISOString())
       if (ativo) setVencidas(count ?? 0)
+      const n = await supabase.from('notificacoes').select('id', { count: 'exact', head: true }).eq('lida', false)
+      if (ativo) setNaoLidas(n.count ?? 0)
     }
+    window.addEventListener('notificacoes-lidas', contar)
     contar()
     const t = setInterval(contar, 60000)
     return () => {
       ativo = false
       clearInterval(t)
+      window.removeEventListener('notificacoes-lidas', contar)
     }
   }, [loc.pathname])
 
@@ -52,9 +57,11 @@ export default function Layout() {
           <NavLink to="/agenda">
             <CalendarClock size={18} /> Follow-ups {vencidas > 0 && <span className="cont" title="Follow-ups vencidos">{vencidas}</span>}
           </NavLink>
+          <NavLink to="/notificacoes"><Bell size={18} /> Notificações {naoLidas > 0 && <span className="cont">{naoLidas}</span>}</NavLink>
+          {ehGestao && <NavLink to="/automacoes"><Bot size={18} /> Automações</NavLink>}
           <NavLink to="/material"><BookOpen size={18} /> Material de apoio</NavLink>
           {ehGestao && <NavLink to="/relatorios"><BarChart3 size={18} /> Relatórios</NavLink>}
-          {ehAdmin && <NavLink to="/usuarios"><UserCog size={18} /> Usuários</NavLink>}
+          {ehAdmin && <NavLink to="/configuracoes"><Settings size={18} /> Configurações</NavLink>}
         </nav>
         <div className="usuario-box">
           <b>{perfil?.nome}</b>

@@ -21,6 +21,9 @@ CRM comercial próprio da Rhino Máquinas, baseado no **Funil Padrão** (8 etapa
 - **Follow-ups:** vencidos, hoje, próximos 7 dias, sem primeiro atendimento, sem próxima atividade e parados além do prazo.
 - **Relatórios (gestão):** desempenho por vendedor, conversão entre etapas, tempo médio de fechamento, motivos de perda, produtos, origens, desempenho mensal e oportunidades paradas. Exportação para Excel.
 - **Material de apoio:** catálogos, tabelas, vídeos e QR codes da pasta INTERFORM do Drive (`src/lib/material.ts`). Botão **Treinamento** no topo do menu.
+- **Automações (gestão):** o usuário escreve um comando, a IA (Edge Function `interpretar-automacao`) monta a regra, o usuário confere e ativa. O motor `executar_automacoes()` roda a cada 15 min pelo pg_cron. Avisos aparecem em **Notificações**.
+- **Configurações (admin):** funis (criar, editar etapas, excluir), usuários e as listas de máquinas, fontes, motivos de perda e segmentos (tabela `opcoes`).
+- **PDF:** Dashboard (imagem dos indicadores e gráficos) e Relatórios (tabelas) exportam em PDF (`src/lib/pdf.ts`).
 - **Usuários (admin):** cadastro, perfis de acesso (Administrador, Gestor comercial, Vendedor) e ativação ou desativação.
 
 ## Regras garantidas pelo banco de dados
@@ -54,6 +57,9 @@ src/components/          Formulários, janela de mudança de etapa, cartões, fi
 | `atividades` | Contatos realizados (ligação, WhatsApp, e-mail, reunião, visita, anotação) e tarefas agendadas |
 | `propostas` | Propostas comerciais (produto, configuração, valor, data) |
 | `funis`, `funil_etapas` | Funis de vendas e as etapas dos funis criados pelo usuário |
+| `automacoes`, `automacao_execucoes` | Automações criadas pelo usuário e o registro do que cada uma fez |
+| `notificacoes` | Avisos dentro do CRM |
+| `opcoes` | Listas configuráveis: máquinas, fontes, motivos de perda e segmentos |
 | `saved_filters` | Filtros salvos (de cada usuário, ou compartilhados com a equipe) |
 | `lead_maquinas` | Máquinas de cada lead, com o valor de cada uma (o total vai para o lead) |
 | `historico_etapas` | Toda mudança de etapa, com usuário e data |

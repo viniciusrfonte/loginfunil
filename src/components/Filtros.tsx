@@ -80,3 +80,16 @@ export default function Filtros({
     </div>
   )
 }
+
+/** Texto dos filtros aplicados (usado no cabeçalho dos PDFs). */
+export function descreverFiltros(f: ValoresFiltro, nomeUsuario: (id: string) => string) {
+  const d = (x?: string) => (x ? x.split('-').reverse().join('/') : '')
+  const partes: string[] = []
+  if (f.de || f.ate) partes.push(`Período: ${d(f.de) || 'início'} a ${d(f.ate) || 'hoje'}`)
+  partes.push(`Vendedor: ${f.vendedor ? nomeUsuario(f.vendedor) : 'todos'}`)
+  if (f.produto) partes.push(`Máquina: ${f.produto}`)
+  if (f.origem) partes.push(`Origem: ${f.origem}`)
+  if (f.etapa) partes.push(`Etapa: ${ETAPAS.find((e) => String(e.id) === f.etapa)?.nome ?? f.etapa}`)
+  if (f.busca) partes.push(`Busca: ${f.busca}`)
+  return partes.join(' · ')
+}

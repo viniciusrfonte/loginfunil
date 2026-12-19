@@ -40,10 +40,10 @@ export const HORARIO_UTIL = { inicio: 8, fim: 18, dias: [1, 2, 3, 4, 5] } // seg
 /** Intervalo entre tentativas de contato em "Em qualificação". */
 export const INTERVALO_TENTATIVAS_HORAS = 4
 
-export const ORIGENS = ['Google', 'Meta Ads', 'Instagram', 'Site', 'Indicação', 'Feiras e eventos', 'Influenciador', 'Outros']
-export const SETORES = ['Marcenaria', 'Móveis planejados', 'Comunicação visual', 'Gráfica', 'Outro']
+export let ORIGENS = ['Google', 'Meta Ads', 'Instagram', 'Site', 'Indicação', 'Feiras e eventos', 'Influenciador', 'Outros']
+export let SETORES = ['Marcenaria', 'Móveis planejados', 'Comunicação visual', 'Gráfica', 'Outro']
 /** Máquinas sugeridas no cadastro (baseado nos catálogos). O vendedor também pode digitar outro nome. */
-export const MAQUINAS = [
+export let MAQUINAS = [
   'RMC 3000 plus', 'RMC 3000 EXPERT', 'RMC 3000 EXPERT START', 'RMC 3000 EXPERT 2S', 'RMC 3000 EXPERT ATC Importada',
   'RMC 3000 ABSOLUTE', 'RMC 3000 ABSOLUTE ATC', 'RMC PLUS PRO 3000',
   'RMC 5000 plus', 'RMC 5000 2S plus', 'RMC 5000 2S EXPERT', 'RMC 5000 2S EXPERT START', 'RMC 5000 ABSOLUTE ATC',
@@ -70,7 +70,7 @@ export const ORIENTACOES_VENDA = [
 ]
 export const ESTADOS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO']
 
-export const JUSTIFICATIVAS: [string, string][] = [
+export let JUSTIFICATIVAS: [string, string][] = [
   ['Sem retorno', '6 tentativas em 15 dias, alternando ligação e WhatsApp em horários diferentes, todas registradas no CRM, sem resposta.'],
   ['Não é cliente potencial', 'Fornecedor, curioso, estudante, cliente de pós-venda/assistência.'],
   ['Fora do perfil', 'Setor ou necessidade que nossas máquinas não atendem.'],
@@ -252,4 +252,19 @@ export function prazoEstourado(l: Pick<Lead, 'etapa' | 'etapa_desde'>, agora = n
   const desde = new Date(l.etapa_desde)
   if (l.etapa === 1) return horasUteisEntre(desde, agora) > e.prazoHoras
   return (agora.getTime() - desde.getTime()) / 3600000 > e.prazoHoras
+}
+
+// ---------------------------------------------------------------------
+//  Listas configuráveis (Painel de configurações → tabela "opcoes").
+//  Os valores acima são só o padrão até o banco responder.
+// ---------------------------------------------------------------------
+export interface Opcao { id: string; tipo: 'maquina' | 'origem' | 'motivo_perda' | 'setor'; nome: string; descricao: string | null; ordem: number }
+
+export function aplicarOpcoes(lista: Opcao[]) {
+  const de = (t: Opcao['tipo']) => lista.filter((o) => o.tipo === t).sort((a, b) => a.ordem - b.ordem || a.nome.localeCompare(b.nome))
+  if (lista.length === 0) return
+  ORIGENS = de('origem').map((o) => o.nome)
+  SETORES = de('setor').map((o) => o.nome)
+  MAQUINAS = de('maquina').map((o) => o.nome)
+  JUSTIFICATIVAS = de('motivo_perda').map((o) => [o.nome, o.descricao ?? ''])
 }

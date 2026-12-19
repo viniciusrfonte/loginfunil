@@ -18,7 +18,7 @@ export default function FunnelSelect({ valor, mudar }: { valor: string; mudar: (
           ))}
           {ehAdmin && (
             <div className="dd-rodape-link">
-              <Link to="/funis" onClick={fechar}><Settings size={14} /> Configurar funis</Link>
+              <Link to="/configuracoes?aba=funis" onClick={fechar}><Settings size={14} /> Configurar funis</Link>
             </div>
           )}
         </>

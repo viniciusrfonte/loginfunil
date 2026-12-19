@@ -8,7 +8,7 @@ import type { Papel, Profile } from '../lib/types'
 
 const PAPEIS: Record<Papel, string> = { admin: 'Administrador', gestor: 'Gestor comercial', vendedor: 'Vendedor' }
 
-export default function Usuarios() {
+export default function Usuarios({ embutido }: { embutido?: boolean }) {
   const { usuarios, perfil, recarregarUsuarios } = useAuth()
   const [editar, setEditar] = useState<Profile | null>(null)
   const [novo, setNovo] = useState(false)
@@ -17,7 +17,7 @@ export default function Usuarios() {
     <>
       <div className="cabecalho">
         <div style={{ marginRight: 'auto' }}>
-          <h1>Usuários</h1>
+          {embutido ? <h2>Usuários</h2> : <h1>Usuários</h1>}
           <div className="sub">Administrador: acesso completo · Gestor: todos os leads, distribuição e relatórios · Vendedor: apenas os próprios leads</div>
         </div>
         <button className="btn pri" onClick={() => setNovo(true)}><UserPlus size={16} /> Novo usuário</button>

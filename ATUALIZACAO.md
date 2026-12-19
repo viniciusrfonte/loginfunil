@@ -1,61 +1,58 @@
-# Como aplicar a atualização no CRM (versão 3: filtros de Negociações e funis)
+# Como aplicar a atualização no CRM (versão 5: Painel de configurações e PDF)
 
-São dois passos e levam uns 10 minutos. Faça **primeiro o banco (Supabase)** e **depois o código (GitHub)**.
+São 2 passos e levam uns 10 minutos.
+
+> Se você ainda não aplicou a **versão 4 (Automações)**, faça primeiro os passos 2, 3 e 4 do guia da versão 4: agendador, chave da IA e função `interpretar-automacao`. Esses passos continuam valendo e estão resumidos no fim deste arquivo.
 
 ## Passo 1. Atualizar o banco no Supabase
 
-1. No Supabase, abra o projeto do CRM e clique em **SQL Editor → New query**.
-2. Abra o arquivo `supabase/schema.sql` desta versão, copie tudo, cole no editor e clique em **Run**.
-3. Deve aparecer **Success**. Se aparecer um aviso sobre "destructive operation", clique em **Run this query**. Esse aviso aparece porque o script troca o tipo de uma coluna, mas nenhum dado é apagado.
+1. No Supabase: **SQL Editor → New query**.
+2. Cole todo o arquivo `supabase/schema.sql` desta versão e clique em **Run**. Se aparecer o aviso "destructive operation", clique em **Run this query**.
+3. Deve aparecer **Success**.
 
-O script funciona em bancos das versões 1, 2 e 2.x. Ele cria as tabelas de funis e de filtros salvos, os campos novos, as funções de busca e os índices.
+Na primeira vez, o script cria as listas de máquinas, fontes, motivos de perda e segmentos com os valores que o CRM já usava. Rodar o script de novo **não** traz de volta itens que você excluiu.
 
 ## Passo 2. Atualizar o código no GitHub (repositório `loginfunil`)
 
-1. Descompacte o `rhino-crm-v3.zip`.
-2. No GitHub, abra o repositório **loginfunil** e clique em **Add file → Upload files**.
-3. Arraste **as pastas `src` e `supabase`** e o arquivo `ATUALIZACAO.md`. Clique em **Commit changes**.
-4. A Vercel publica em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
+1. Descompacte o `rhino-crm-v5.zip`.
+2. No GitHub, abra o **loginfunil** e clique em **Add file → Upload files**.
+3. Arraste:
+   - as pastas `src` e `supabase`;
+   - os arquivos **`package.json`** e **`package-lock.json`** (importante: esta versão usa bibliotecas novas para gerar o PDF; sem esses dois arquivos a publicação na Vercel falha);
+   - o arquivo `ATUALIZACAO.md`.
+4. Clique em **Commit changes**. A Vercel publica em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
 
-Não é preciso apagar nenhum arquivo: os antigos `Funil.tsx` e `Leads.tsx` foram substituídos por versões que só redirecionam.
+---
 
 ## O que mudou
 
-### Tela Negociações (substitui "Funil de vendas" e "Leads")
-- Alternância **Kanban / Lista** e botão **+ Criar**.
-- **Quatro filtros no topo:**
-  - **Funil de vendas**, com o atalho "Configurar funis" para o administrador.
-  - **Responsável:** Todas, Minhas ou vários vendedores marcados, com busca e os botões Limpar e Aplicar.
-  - **Status:** Todos, Em andamento, Vendido, Perdido, Pausado ou Não pausado.
-  - **Ordenação**, com 14 opções.
-- **Botão Filtros (N)**, que abre o painel lateral:
-  - **Filtros salvos** e **predefinidos**, com os botões Editar, Excluir e Criar.
-  - Caixas para negociações **sem tarefa**, **esfriando** (com o número de dias configurável), **origem Marketing/Site** e **tarefas atrasadas**.
-  - Campos vazios, status, nome, qualificação e valor total (com máscara R$).
-  - **Cinco datas**, cada uma com atalhos e período personalizado.
-  - Empresa, Campanha, Fonte e Produto.
-  - Seção **Campos personalizados:** WhatsApp, Máquina(s), Cidade, E-mail, Estado e Setor.
-- **Chips** mostram o total de negociações e cada filtro ativo, com ✕ para remover.
-- Os filtros ficam na **URL** (dá para mandar o link) e são lembrados no navegador de cada usuário.
-- O cabeçalho de cada coluna mostra a **quantidade e a soma do valor** já filtradas.
-- Os cartões carregam aos poucos conforme você rola a coluna, então ela aguenta centenas de negociações.
-- **Toda a filtragem é feita no banco de dados** (funções `negociacoes_listar` e `negociacoes_resumo`).
-- A **Lista** usa os mesmos filtros, tem paginação e exporta para Excel.
+### Menu **Configurações** (somente administrador)
+É um painel com 6 abas:
 
-### Funis
-- Tela **Configurar funis** (somente administrador): cria funis com etapas próprias. Cada etapa tem nome, cor, posição e um tipo: Em andamento, Venda ou Perda. A perda exige justificativa.
-- Nos funis novos, a negociação pode ir para qualquer etapa. **O Funil Padrão continua com todas as regras do Método Rhino** e não pode ser alterado.
+| Aba | O que dá para fazer |
+|---|---|
+| **Funis** | Ver **Meus funis**; **Adicionar novo funil**; **Editar etapas** (adicionar, excluir, renomear, reordenar e escolher a cor); **Excluir** um funil sem negociações |
+| **Usuários** | Criar usuários, mudar o perfil de acesso, ativar e desativar |
+| **Máquinas** | Adicionar ou excluir máquinas: as sugestões do cadastro e do filtro |
+| **Fontes** | Adicionar ou excluir as origens do lead |
+| **Motivos de perda** | Adicionar ou excluir. Cada motivo pode ter um texto de "quando usar", que aparece para o vendedor |
+| **Segmentos** | Adicionar ou excluir os setores de atuação |
 
-### Campos novos na negociação
-- **Qualificação** de 1 a 5:
-  - 5 Proposta Fechada (Quente)
-  - 4 Finalizando negociação (Morno)
-  - 3 Em análise (Esquentando)
-  - 2 Proposta Enviada (Frio)
-  - 1 Lead Frio (Sem interesse)
-- **Previsão de fechamento.**
-- **Pausar / Retomar** a negociação, na ficha. Negociação pausada não gera alerta de follow-up.
+- O menu "Usuários" saiu do menu principal e foi para Configurações. O link antigo continua funcionando.
+- **Excluir um item da lista não muda os leads que já usam esse valor.** Ele só deixa de aparecer como opção nos próximos cadastros.
+- Não é possível excluir um funil que tem negociações. Nesse caso, abra "Editar etapas" e desmarque "Funil ativo".
+- O Funil Padrão (Método Rhino) continua protegido.
 
-## Onde mudar no futuro
-- Ordenações, status, qualificações, atalhos de datas, filtros predefinidos e origens de Marketing: `src/lib/filtros.ts`
-- Regras de busca no banco: função `negociacoes_filtradas` em `supabase/schema.sql`
+### Exportar em PDF
+- **Dashboard:** botão **Exportar PDF**. O arquivo traz os indicadores e os gráficos, com os filtros aplicados no cabeçalho.
+- **Relatórios:**
+  - **Exportar tudo em PDF**: todos os relatórios num arquivo só;
+  - botão **PDF** em cada relatório, para exportar só aquele;
+  - o Excel continua disponível.
+
+---
+
+## Lembrete: configurações da versão 4 (Automações)
+1. **Agendador:** em Integrations → Cron deve existir o job `rhino-automacoes`. Se não existir, ative **pg_cron** em Database → Extensions e rode o `schema.sql` de novo.
+2. **Chave da IA:** crie em console.anthropic.com → API Keys. Depois cadastre no Supabase em Edge Functions → Secrets, com o nome `ANTHROPIC_API_KEY`.
+3. **Função de IA:** em Edge Functions → Deploy a new function → Via Editor, use o nome `interpretar-automacao` e cole o arquivo `supabase/functions/interpretar-automacao/index.ts`.

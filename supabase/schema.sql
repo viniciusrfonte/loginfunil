@@ -847,3 +847,329 @@ $$;
 grant execute on function public.negociacoes_filtradas(jsonb), public.negociacoes_listar(jsonb, text, int, int),
   public.negociacoes_resumo(jsonb), public.negociacoes_opcoes(text, text), public.jsonb_textos(jsonb),
   public.periodo_inicio(jsonb), public.periodo_fim(jsonb), public.funil_padrao_id() to authenticated;
+
+-- =====================================================================
+-- 10. AUTOMAÇÕES
+--     Criadas na tela Automações (o comando escrito é convertido em
+--     uma "regra" JSON). O motor executar_automacoes() roda a cada 15 min.
+-- =====================================================================
+create table if not exists public.automacoes (
+  id               uuid primary key default gen_random_uuid(),
+  nome             text not null,
+  funil_id         uuid not null references public.funis (id) on delete cascade,
+  comando          text not null,                -- o que o usuário escreveu
+  regra            jsonb not null,               -- o que o CRM executa
+  ativa            boolean not null default true,
+  estado           jsonb not null default '{}'::jsonb,  -- ex.: posição do rodízio
+  execucoes        integer not null default 0,
+  ultima_execucao  timestamptz,
+  criado_por       uuid references public.profiles (id) default auth.uid(),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+
+create table if not exists public.automacao_execucoes (
+  id             uuid primary key default gen_random_uuid(),
+  automacao_id   uuid not null references public.automacoes (id) on delete cascade,
+  lead_id        uuid not null references public.leads (id) on delete cascade,
+  chave          text not null,                  -- evita rodar duas vezes para o mesmo evento
+  resumo         text,
+  created_at     timestamptz not null default now(),
+  unique (automacao_id, lead_id, chave)
+);
+create index if not exists automacao_execucoes_auto_idx on public.automacao_execucoes (automacao_id, created_at desc);
+
+create table if not exists public.notificacoes (
+  id          uuid primary key default gen_random_uuid(),
+  usuario_id  uuid not null references public.profiles (id) on delete cascade,
+  titulo      text not null,
+  mensagem    text,
+  lead_id     uuid references public.leads (id) on delete cascade,
+  lida        boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+create index if not exists notificacoes_usuario_idx on public.notificacoes (usuario_id, lida, created_at desc);
+
+-- Validação da regra (só gatilhos e ações que o motor conhece)
+create or replace function public.validar_regra_automacao()
+returns trigger language plpgsql as $$
+declare a jsonb;
+begin
+  new.updated_at := now();
+  if coalesce(new.regra -> 'gatilho' ->> 'tipo', '') not in
+     ('parado', 'sem_contato', 'sem_interacao', 'tarefa_vencida', 'novo_lead', 'entrou_etapa', 'venda_fechada', 'lead_perdido') then
+    raise exception 'Gatilho de automação inválido.';
+  end if;
+  if jsonb_typeof(new.regra -> 'acoes') <> 'array' or jsonb_array_length(new.regra -> 'acoes') = 0 then
+    raise exception 'A automação precisa de pelo menos uma ação.';
+  end if;
+  for a in select * from jsonb_array_elements(new.regra -> 'acoes') loop
+    if coalesce(a ->> 'tipo', '') not in ('transferir_rodizio', 'transferir_para', 'criar_tarefa', 'anotar', 'notificar', 'qualificar', 'pausar') then
+      raise exception 'Ação de automação inválida: %', coalesce(a ->> 'tipo', '(vazia)');
+    end if;
+  end loop;
+  return new;
+end $$;
+drop trigger if exists automacoes_validar on public.automacoes;
+create trigger automacoes_validar before insert or update on public.automacoes for each row execute function public.validar_regra_automacao();
+
+-- Notas e tarefas criadas pelo sistema não contam como interação do vendedor
+create or replace function public.atividades_depois_salvar()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare alvo uuid := coalesce(new.lead_id, old.lead_id);
+begin
+  update leads set
+    ultimo_contato = case
+      when tg_op <> 'DELETE' and new.tipo in ('ligacao', 'whatsapp', 'email', 'reuniao', 'visita') and new.concluida_em is not null
+      then greatest(coalesce(ultimo_contato, new.concluida_em), new.concluida_em) else ultimo_contato end,
+    ultima_interacao = case
+      when tg_op <> 'DELETE' and new.concluida_em is not null and new.usuario_id is not null
+      then greatest(coalesce(ultima_interacao, new.concluida_em), new.concluida_em) else ultima_interacao end,
+    proxima_tarefa_em = (select min(a.agendada_para) from atividades a
+                         where a.lead_id = alvo and a.concluida_em is null and a.agendada_para is not null)
+  where id = alvo;
+  return null;
+end $$;
+
+create or replace function public.atividades_antes_salvar()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'UPDATE' then
+    new.lead_id := old.lead_id;
+    new.usuario_id := old.usuario_id;
+    new.created_at := old.created_at;
+  elsif coalesce(current_setting('rhino.sistema', true), '') = '1' then
+    new.usuario_id := null;                         -- criada por automação
+  else
+    new.usuario_id := coalesce(new.usuario_id, auth.uid());
+  end if;
+  return new;
+end $$;
+
+-- O lead atende às condições da regra?
+create or replace function public.automacao_condicoes_ok(l public.leads, c jsonb)
+returns boolean language sql stable set search_path = public as $$
+  select
+    (cardinality(jsonb_textos(c -> 'origens')) = 0 or l.origem = any (jsonb_textos(c -> 'origens')))
+    and (cardinality(jsonb_textos(c -> 'setores')) = 0 or l.setor = any (jsonb_textos(c -> 'setores')))
+    and (cardinality(jsonb_textos(c -> 'estados')) = 0 or l.estado = any (jsonb_textos(c -> 'estados')))
+    and (cardinality(jsonb_textos(c -> 'vendedores')) = 0 or l.vendedor_id::text = any (jsonb_textos(c -> 'vendedores')))
+    and (nullif(c ->> 'valor_min', '') is null or coalesce(l.valor_estimado, 0) >= (c ->> 'valor_min')::numeric)
+    and (nullif(c ->> 'valor_max', '') is null or coalesce(l.valor_estimado, 0) <= (c ->> 'valor_max')::numeric)
+    and (nullif(c ->> 'qualificacao_min', '') is null or coalesce(l.qualificacao, 0) >= (c ->> 'qualificacao_min')::int)
+    and (nullif(c ->> 'qualificacao_max', '') is null or coalesce(l.qualificacao, 0) <= (c ->> 'qualificacao_max')::int)
+    and (not coalesce((c ->> 'sem_tarefa')::boolean, false) or l.proxima_tarefa_em is null)
+    and (not coalesce((c ->> 'sem_contato_registrado')::boolean, false) or l.ultimo_contato is null)
+    and (coalesce(c ->> 'maquina_contem', '') = '' or l.maquina_interesse ilike '%' || (c ->> 'maquina_contem') || '%')
+$$;
+
+-- Motor: roda todas as automações ativas (ou só uma, se p_id for informado)
+create or replace function public.executar_automacoes(p_id uuid default null)
+returns integer language plpgsql security definer set search_path = public as $$
+declare
+  a record; l public.leads; ac jsonb;
+  g text; h numeric; etapas text[]; v_chave text; v_resumo text[];
+  candidatos uuid[]; idx int; novo uuid; total int := 0; dest uuid;
+begin
+  -- Pela tela, só gestor/admin pode disparar manualmente; o agendador roda sem usuário
+  if auth.uid() is not null and not eh_gestao() then
+    raise exception 'Apenas gestor ou administrador pode executar automações.';
+  end if;
+  perform set_config('rhino.sistema', '1', true);   -- atividades criadas aqui ficam como "Sistema"
+
+  for a in select * from automacoes where ativa and (p_id is null or id = p_id) order by created_at loop
+    g := a.regra -> 'gatilho' ->> 'tipo';
+    h := coalesce((a.regra -> 'gatilho' ->> 'horas')::numeric, 0);
+    etapas := jsonb_textos(a.regra -> 'etapas');
+
+    for l in
+      select * from leads x
+      where x.funil_id = a.funil_id
+        and (cardinality(etapas) = 0 or coalesce(x.etapa_id::text, x.etapa::text) = any (etapas))
+        and case g
+              when 'venda_fechada' then x.status = 'ganho' and x.fechado_em > a.created_at and x.fechado_em <= now() - make_interval(secs => h * 3600)
+              when 'lead_perdido'  then x.status = 'perdido' and x.fechado_em > a.created_at and x.fechado_em <= now() - make_interval(secs => h * 3600)
+              else x.status = 'aberto' and not x.pausado and case g
+                when 'parado'         then x.etapa_desde <= now() - make_interval(secs => h * 3600)
+                when 'sem_contato'    then coalesce(x.ultimo_contato, x.created_at) <= now() - make_interval(secs => h * 3600)
+                when 'sem_interacao'  then coalesce(x.ultima_interacao, x.created_at) <= now() - make_interval(secs => h * 3600)
+                when 'tarefa_vencida' then x.proxima_tarefa_em <= now() - make_interval(secs => h * 3600)
+                when 'novo_lead'      then x.created_at > a.created_at and x.created_at <= now() - make_interval(secs => h * 3600)
+                when 'entrou_etapa'   then x.etapa_desde > a.created_at and x.etapa_desde <= now() - make_interval(secs => h * 3600)
+                else false end
+            end
+        and automacao_condicoes_ok(x, coalesce(a.regra -> 'condicoes', '{}'::jsonb))
+      limit 500
+    loop
+      v_chave := case g
+        when 'sem_contato'    then coalesce(l.ultimo_contato, l.created_at)::text
+        when 'sem_interacao'  then coalesce(l.ultima_interacao, l.created_at)::text
+        when 'tarefa_vencida' then l.proxima_tarefa_em::text
+        when 'novo_lead'      then 'novo'
+        when 'venda_fechada'  then 'ganho:' || l.fechado_em::text
+        when 'lead_perdido'   then 'perdido:' || l.fechado_em::text
+        else l.etapa_desde::text end;
+      continue when exists (select 1 from automacao_execucoes e where e.automacao_id = a.id and e.lead_id = l.id and e.chave = v_chave);
+
+      v_resumo := '{}';
+      for ac in select * from jsonb_array_elements(a.regra -> 'acoes') loop
+        case ac ->> 'tipo'
+        when 'transferir_rodizio' then
+          candidatos := array(
+            select p.id from profiles p
+            where p.ativo and p.id <> l.vendedor_id
+              and (case when cardinality(jsonb_textos(ac -> 'vendedores')) > 0
+                        then p.id::text = any (jsonb_textos(ac -> 'vendedores'))
+                        else p.papel = 'vendedor' end)
+            order by p.nome);
+          if cardinality(candidatos) > 0 then
+            idx := coalesce((a.estado ->> 'rodizio')::int, 0);
+            novo := candidatos[(idx % cardinality(candidatos)) + 1];
+            update automacoes set estado = jsonb_set(estado, '{rodizio}', to_jsonb(idx + 1)) where id = a.id;
+            a.estado := jsonb_set(a.estado, '{rodizio}', to_jsonb(idx + 1));
+            update leads set vendedor_id = novo where id = l.id;
+            insert into notificacoes (usuario_id, titulo, mensagem, lead_id)
+            values (novo, 'Você recebeu um lead', l.nome || ' foi transferido para você pela automação "' || a.nome || '".', l.id);
+            v_resumo := v_resumo || ('transferido para ' || (select nome from profiles where id = novo));
+            l.vendedor_id := novo;
+          end if;
+        when 'transferir_para' then
+          dest := nullif(ac ->> 'vendedor_id', '')::uuid;
+          if dest is not null and dest <> l.vendedor_id and exists (select 1 from profiles where id = dest and ativo) then
+            update leads set vendedor_id = dest where id = l.id;
+            insert into notificacoes (usuario_id, titulo, mensagem, lead_id)
+            values (dest, 'Você recebeu um lead', l.nome || ' foi transferido para você pela automação "' || a.nome || '".', l.id);
+            v_resumo := v_resumo || ('transferido para ' || (select nome from profiles where id = dest));
+            l.vendedor_id := dest;
+          end if;
+        when 'criar_tarefa' then
+          insert into atividades (lead_id, tipo, descricao, agendada_para, usuario_id)
+          values (l.id, coalesce(nullif(ac ->> 'tipo_atividade', ''), 'tarefa'),
+                  coalesce(nullif(ac ->> 'descricao', ''), 'Tarefa criada por automação'),
+                  now() + make_interval(secs => coalesce((ac ->> 'em_horas')::numeric, 0) * 3600), null);
+          v_resumo := v_resumo || ('tarefa criada: ' || coalesce(nullif(ac ->> 'descricao', ''), 'Tarefa'));
+        when 'anotar' then
+          insert into atividades (lead_id, tipo, descricao, concluida_em, usuario_id)
+          values (l.id, 'nota', coalesce(ac ->> 'texto', ''), now(), null);
+          v_resumo := v_resumo || 'anotação registrada'::text;
+        when 'notificar' then
+          insert into notificacoes (usuario_id, titulo, mensagem, lead_id)
+          select p.id, a.nome, replace(coalesce(nullif(ac ->> 'mensagem', ''), 'Automação disparada para {lead}'), '{lead}', l.nome), l.id
+          from profiles p
+          where p.ativo and case coalesce(ac ->> 'destinatarios', 'gestores')
+            when 'responsavel' then p.id = l.vendedor_id
+            when 'todos' then true
+            when 'gestores_e_responsavel' then p.papel in ('admin', 'gestor') or p.id = l.vendedor_id
+            else p.papel in ('admin', 'gestor') end;
+          v_resumo := v_resumo || 'notificação enviada'::text;
+        when 'qualificar' then
+          update leads set qualificacao = least(5, greatest(1, (ac ->> 'valor')::int)) where id = l.id;
+          v_resumo := v_resumo || ('qualificação ' || (ac ->> 'valor'));
+        when 'pausar' then
+          update leads set pausado = true where id = l.id;
+          v_resumo := v_resumo || 'negociação pausada'::text;
+        else null;
+        end case;
+      end loop;
+
+      insert into automacao_execucoes (automacao_id, lead_id, chave, resumo)
+      values (a.id, l.id, v_chave, array_to_string(v_resumo, '; '));
+      insert into atividades (lead_id, tipo, descricao, concluida_em, usuario_id)
+      values (l.id, 'nota', '🤖 Automação "' || a.nome || '": ' || coalesce(nullif(array_to_string(v_resumo, '; '), ''), 'executada'), now(), null);
+      update automacoes set execucoes = execucoes + 1, ultima_execucao = now() where id = a.id;
+      total := total + 1;
+    end loop;
+  end loop;
+  perform set_config('rhino.sistema', '', true);
+  return total;
+end $$;
+
+-- Segurança
+alter table public.automacoes          enable row level security;
+alter table public.automacao_execucoes enable row level security;
+alter table public.notificacoes        enable row level security;
+
+drop policy if exists automacoes_gestao on public.automacoes;
+create policy automacoes_gestao on public.automacoes for all to authenticated
+  using (public.eh_gestao()) with check (public.eh_gestao());
+drop policy if exists execucoes_ler on public.automacao_execucoes;
+create policy execucoes_ler on public.automacao_execucoes for select to authenticated using (public.eh_gestao());
+drop policy if exists notificacoes_minhas on public.notificacoes;
+drop policy if exists notificacoes_marcar on public.notificacoes;
+create policy notificacoes_minhas on public.notificacoes for select to authenticated using (usuario_id = auth.uid());
+create policy notificacoes_marcar on public.notificacoes for update to authenticated
+  using (usuario_id = auth.uid()) with check (usuario_id = auth.uid());
+
+grant select, insert, update, delete on public.automacoes to authenticated;
+grant select on public.automacao_execucoes to authenticated;
+grant select, update on public.notificacoes to authenticated;
+revoke all on public.automacoes, public.automacao_execucoes, public.notificacoes from anon;
+revoke execute on function public.executar_automacoes(uuid) from public, anon;
+grant execute on function public.executar_automacoes(uuid) to authenticated;
+
+-- Agendamento a cada 15 minutos (Supabase Cron / pg_cron)
+do $$ begin
+  create extension if not exists pg_cron with schema pg_catalog;
+  perform cron.schedule('rhino-automacoes', '*/15 * * * *', 'select public.executar_automacoes()');
+exception when others then
+  raise notice 'Não foi possível agendar as automações (%). Ative a extensão pg_cron em Database > Extensions e rode este arquivo de novo.', sqlerrm;
+end $$;
+
+-- =====================================================================
+-- 11. LISTAS CONFIGURÁVEIS (Painel de configurações)
+--     Máquinas, fontes (origens), motivos de perda e segmentos (setores).
+--     Excluir um item não altera os leads que já usam esse valor.
+-- =====================================================================
+create table if not exists public.opcoes (
+  id          uuid primary key default gen_random_uuid(),
+  tipo        text not null check (tipo in ('maquina', 'origem', 'motivo_perda', 'setor')),
+  nome        text not null check (trim(nome) <> ''),
+  descricao   text,                                  -- motivos de perda: "quando usar"
+  ordem       integer not null default 0,
+  created_at  timestamptz not null default now()
+);
+create unique index if not exists opcoes_tipo_nome_idx on public.opcoes (tipo, lower(trim(nome)));
+
+create table if not exists public.sistema_marcos (chave text primary key, created_at timestamptz not null default now());
+
+-- Carga inicial (só na primeira vez; itens excluídos depois não voltam)
+do $$ begin
+  if not exists (select 1 from public.sistema_marcos where chave = 'opcoes_iniciais') then
+    insert into public.opcoes (tipo, nome, ordem) select 'origem', n, o from unnest(array[
+      'Google', 'Meta Ads', 'Instagram', 'Site', 'Indicação', 'Feiras e eventos', 'Influenciador', 'Outros']) with ordinality as t(n, o)
+      on conflict do nothing;
+    insert into public.opcoes (tipo, nome, ordem) select 'setor', n, o from unnest(array[
+      'Marcenaria', 'Móveis planejados', 'Comunicação visual', 'Gráfica', 'Outro']) with ordinality as t(n, o)
+      on conflict do nothing;
+    insert into public.opcoes (tipo, nome, ordem) select 'maquina', n, o from unnest(array[
+      'RMC 3000 plus', 'RMC 3000 EXPERT', 'RMC 3000 EXPERT START', 'RMC 3000 EXPERT 2S', 'RMC 3000 EXPERT ATC Importada',
+      'RMC 3000 ABSOLUTE', 'RMC 3000 ABSOLUTE ATC', 'RMC PLUS PRO 3000',
+      'RMC 5000 plus', 'RMC 5000 2S plus', 'RMC 5000 2S EXPERT', 'RMC 5000 2S EXPERT START', 'RMC 5000 ABSOLUTE ATC',
+      'RMC 5000 ABSOLUTE 2S ATC', 'RMC 5000 ABSOLUTE 2S', 'RMC PLUS PRO 5000 2S',
+      'RCB 5G', 'RCB 6G', 'RCB 7G', 'RhinoCut 1625 – Mesa de Corte',
+      'RML 1310 – Laser CO2', 'RML 1325 – Laser CO2', 'Fiber Laser', 'RMF 1530 – Fiber Laser', 'RMS 1500 – Solda Laser',
+      'Dobradeira Letra Caixa', 'Dobradeira Letra Caixa TRIM', 'Solda Letra Caixa']) with ordinality as t(n, o)
+      on conflict do nothing;
+    insert into public.opcoes (tipo, nome, descricao, ordem) values
+      ('motivo_perda', 'Sem retorno', '6 tentativas em 15 dias, alternando ligação e WhatsApp em horários diferentes, todas registradas no CRM, sem resposta.', 1),
+      ('motivo_perda', 'Não é cliente potencial', 'Fornecedor, curioso, estudante, cliente de pós-venda/assistência.', 2),
+      ('motivo_perda', 'Fora do perfil', 'Setor ou necessidade que nossas máquinas não atendem.', 3),
+      ('motivo_perda', 'Sem condição de compra', 'Sem orçamento e sem acesso a financiamento.', 4),
+      ('motivo_perda', 'Comprou de concorrente', 'Fechou com outra empresa.', 5),
+      ('motivo_perda', 'Preço', 'O cliente desistiu da compra por causa do preço.', 6),
+      ('motivo_perda', 'Prazo de entrega', 'O prazo de entrega da máquina não atende a necessidade do cliente.', 7),
+      ('motivo_perda', 'Condição de pagamento', 'As condições de pagamento oferecidas não atendem o cliente.', 8)
+      on conflict do nothing;
+    insert into public.sistema_marcos (chave) values ('opcoes_iniciais');
+  end if;
+end $$;
+
+alter table public.opcoes enable row level security;
+alter table public.sistema_marcos enable row level security;
+drop policy if exists opcoes_ler on public.opcoes;
+drop policy if exists opcoes_admin on public.opcoes;
+create policy opcoes_ler on public.opcoes for select to authenticated using (public.usuario_ativo());
+create policy opcoes_admin on public.opcoes for all to authenticated using (public.eh_admin()) with check (public.eh_admin());
+grant select, insert, update, delete on public.opcoes to authenticated;
+revoke all on public.opcoes, public.sistema_marcos from anon;
+revoke all on public.sistema_marcos from authenticated;

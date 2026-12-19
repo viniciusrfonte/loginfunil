@@ -10,21 +10,30 @@ const TIPOS = { aberta: 'Em andamento', ganho: 'Venda (ganho)', perdido: 'Perda 
 
 type EtapaEd = Pick<FunilEtapa, 'nome' | 'cor' | 'tipo'> & { id?: string }
 
-export default function ConfigurarFunis() {
+export default function ConfigurarFunis({ embutido }: { embutido?: boolean }) {
   const { funis, etapas, recarregar } = useFunis()
   const [editar, setEditar] = useState<Funil | 'novo' | null>(null)
+  const [erro, setErro] = useState('')
+
+  async function excluirFunil(f: Funil) {
+    if (!confirm(`Excluir o funil "${f.nome}"? Só é possível excluir funis sem negociações. Se ele tiver negociações, use "Editar etapas" e desmarque "Funil ativo".`)) return
+    setErro('')
+    const { error } = await supabase.from('funis').delete().eq('id', f.id)
+    if (error) setErro(mensagemErro(error)); else recarregar()
+  }
 
   return (
     <>
       <div className="cabecalho">
-        <Link to="/funil" className="btn link" aria-label="Voltar"><ArrowLeft size={20} /></Link>
+        {!embutido && <Link to="/funil" className="btn link" aria-label="Voltar"><ArrowLeft size={20} /></Link>}
         <div style={{ marginRight: 'auto' }}>
-          <h1>Configurar funis</h1>
+          {embutido ? <h2>Meus funis</h2> : <h1>Configurar funis</h1>}
           <div className="sub">Crie funis com etapas próprias (por exemplo, Laser ou Pós-venda). O Funil Padrão segue o Método Rhino e não pode ser alterado aqui.</div>
         </div>
-        <button className="btn pri" onClick={() => setEditar('novo')}><Plus size={16} /> Novo funil</button>
+        <button className="btn pri" onClick={() => setEditar('novo')}><Plus size={16} /> Adicionar novo funil</button>
       </div>
 
+      {erro && <div className="erro-box" style={{ marginBottom: 12 }}>{erro}</div>}
       <div className="grid">
         {funis.map((f) => {
           const cols = f.padrao ? COLUNAS_PADRAO.map((c) => ({ nome: c.nome, cor: c.cor })) : etapas.filter((e) => e.funil_id === f.id).sort((a, b) => a.ordem - b.ordem)
@@ -34,7 +43,8 @@ export default function ConfigurarFunis() {
                 <h2 style={{ margin: 0, flex: 1 }}>
                   {f.nome} {f.padrao && <span className="tag verde"><Lock size={11} /> Método Rhino</span>} {!f.ativo && <span className="tag vermelho">Inativo</span>}
                 </h2>
-                {!f.padrao && <button className="btn peq" onClick={() => setEditar(f)}>Editar</button>}
+                {!f.padrao && <button className="btn peq" onClick={() => setEditar(f)}>Editar etapas</button>}
+                {!f.padrao && <button className="btn peq perigo" onClick={() => excluirFunil(f)}>Excluir</button>}
               </div>
               <div className="etapas-barra" style={{ marginTop: 12 }}>
                 {cols.map((c, i) => <span key={i} style={{ background: c.cor + '18', color: c.cor }}>{c.nome}</span>)}

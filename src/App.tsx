@@ -5,12 +5,13 @@ import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Negociacoes from './pages/Negociacoes'
-import ConfigurarFunis from './pages/ConfigurarFunis'
 import LeadFicha from './pages/LeadFicha'
 import Agenda from './pages/Agenda'
 import Relatorios from './pages/Relatorios'
-import Usuarios from './pages/Usuarios'
 import MaterialApoio from './pages/MaterialApoio'
+import Configuracoes from './pages/Configuracoes'
+import Automacoes from './pages/Automacoes'
+import Notificacoes from './pages/Notificacoes'
 import NovaSenha from './components/NovaSenha'
 
 export default function App() {
@@ -51,12 +52,15 @@ export default function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/funil" element={<Negociacoes />} />
         <Route path="/leads" element={<Navigate to="/funil?visao=lista" replace />} />
-        <Route path="/funis" element={ehAdmin ? <ConfigurarFunis /> : <Navigate to="/funil" />} />
+        <Route path="/funis" element={<Navigate to="/configuracoes?aba=funis" replace />} />
         <Route path="/leads/:id" element={<LeadFicha />} />
         <Route path="/agenda" element={<Agenda />} />
         <Route path="/material" element={<MaterialApoio />} />
+        <Route path="/notificacoes" element={<Notificacoes />} />
+        <Route path="/automacoes" element={ehGestao ? <Automacoes /> : <Navigate to="/" />} />
         <Route path="/relatorios" element={ehGestao ? <Relatorios /> : <Navigate to="/" />} />
-        <Route path="/usuarios" element={ehAdmin ? <Usuarios /> : <Navigate to="/" />} />
+        <Route path="/configuracoes" element={ehAdmin ? <Configuracoes /> : <Navigate to="/" />} />
+        <Route path="/usuarios" element={<Navigate to="/configuracoes?aba=usuarios" replace />} />
         <Route path="*" element={<Navigate to="/" />} />
       </Route>
     </Routes>

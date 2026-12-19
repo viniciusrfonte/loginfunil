@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Download } from 'lucide-react'
-import Filtros, { aplicarFiltros, type ValoresFiltro } from '../components/Filtros'
-import { useAuth } from '../lib/auth'
+import { Download, FileDown } from 'lucide-react'
+import { exportarTabelasPDF } from '../lib/pdf'
+import Filtros, { aplicarFiltros, descreverFiltros, type ValoresFiltro } from '../components/Filtros'
+import { useAuth, useNomeUsuario } from '../lib/auth'
 import { carregarHistorico, carregarLeads } from '../lib/data'
 import { ETAPAS, JUSTIFICATIVAS, maquinasDoLead, prazoEstourado } from '../lib/funil'
 import { fmtMoeda, fmtPct } from '../lib/format'
@@ -20,6 +21,8 @@ export default function Relatorios() {
   const [hist, setHist] = useState<HistoricoEtapa[]>([])
   const [erro, setErro] = useState('')
   const [filtros, setFiltros] = useState<ValoresFiltro>({})
+  const [gerando, setGerando] = useState(false)
+  const nomeUsuario = useNomeUsuario()
 
   useEffect(() => {
     Promise.all([carregarLeads(), carregarHistorico()])
@@ -121,6 +124,19 @@ export default function Relatorios() {
     return v.toLocaleString('pt-BR')
   }
 
+  async function pdf(lista: Relatorio[], titulo: string) {
+    setGerando(true)
+    try {
+      await exportarTabelasPDF(titulo, `Filtros: ${descreverFiltros(filtros, nomeUsuario)} · O período considera a data de entrada do lead.`,
+        lista.map((r) => ({ titulo: r.titulo, colunas: r.colunas, linhas: r.linhas.map((l) => r.colunas.map((c) => formatar(r, c, l[c]) ?? '')) })))
+    } catch (e) {
+      setErro(`Não foi possível gerar o PDF: ${mensagemErro(e)}`)
+    } finally {
+      setGerando(false)
+    }
+  }
+  const pdfTudo = () => pdf(relatorios, 'Relatórios gerenciais')
+
   function paraExcel(r: Relatorio) {
     return {
       nome: r.titulo,
@@ -142,6 +158,7 @@ export default function Relatorios() {
           <h1>Relatórios gerenciais</h1>
           <div className="sub">O filtro de período considera a data de entrada do lead.</div>
         </div>
+        <button className="btn" disabled={gerando} onClick={pdfTudo}><FileDown size={16} /> {gerando ? 'Gerando PDF…' : 'Exportar tudo em PDF'}</button>
         <button className="btn pri" onClick={() => exportarExcel(`relatorios-rhino-${new Date().toLocaleDateString('sv-SE')}`, relatorios.map(paraExcel))}>
           <Download size={16} /> Exportar tudo para Excel
         </button>
@@ -152,6 +169,7 @@ export default function Relatorios() {
           <div key={r.id} className="card card-pad">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
               <h2 style={{ margin: 0, flex: 1 }}>{r.titulo}</h2>
+              <button className="btn peq" onClick={() => pdf([r], r.titulo)}><FileDown size={14} /> PDF</button>
               <button className="btn peq" onClick={() => exportarExcel(r.titulo, [paraExcel(r)])}><Download size={14} /> Excel</button>
             </div>
             {r.linhas.length === 0 ? <div className="vazio">Sem dados no filtro atual.</div> : (

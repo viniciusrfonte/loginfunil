@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileDown } from 'lucide-react'
+import { exportarElementoPDF } from '../lib/pdf'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import Filtros, { aplicarFiltros, type ValoresFiltro } from '../components/Filtros'
-import { useAuth } from '../lib/auth'
+import Filtros, { aplicarFiltros, descreverFiltros, type ValoresFiltro } from '../components/Filtros'
+import { useAuth, useNomeUsuario } from '../lib/auth'
 import { alertasDoLead, carregarLeads, carregarPropostas, carregarTarefasPendentes, proximasPorLead } from '../lib/data'
 import { ETAPAS, maquinasDoLead } from '../lib/funil'
 import { fmtMoeda, fmtNum, fmtPct } from '../lib/format'
@@ -14,6 +16,21 @@ const inicioMes = () => { const d = new Date(); return new Date(d.getFullYear(),
 
 export default function Dashboard() {
   const { perfil, ehGestao } = useAuth()
+  const nomeUsuario = useNomeUsuario()
+  const area = useRef<HTMLDivElement>(null)
+  const [gerando, setGerando] = useState(false)
+
+  async function pdf() {
+    if (!area.current) return
+    setGerando(true)
+    try {
+      await exportarElementoPDF(area.current, 'Dashboard comercial', `${ehGestao ? 'Toda a equipe' : `Vendedor: ${perfil?.nome}`} · ${descreverFiltros(filtros, nomeUsuario)}`)
+    } catch (e) {
+      setErro(`Não foi possível gerar o PDF: ${mensagemErro(e)}`)
+    } finally {
+      setGerando(false)
+    }
+  }
   const [leads, setLeads] = useState<Lead[] | null>(null)
   const [tarefas, setTarefas] = useState<Atividade[]>([])
   const [propostas, setPropostas] = useState<Proposta[]>([])
@@ -67,10 +84,12 @@ export default function Dashboard() {
           <h1>Olá, {perfil?.nome?.split(' ')[0]}</h1>
           <div className="sub">{ehGestao ? 'Indicadores de toda a equipe comercial' : 'Seus indicadores'}</div>
         </div>
+        <button className="btn" onClick={pdf} disabled={gerando}><FileDown size={16} /> {gerando ? 'Gerando PDF…' : 'Exportar PDF'}</button>
         <Link className="btn pri" to="/funil">Abrir funil</Link>
       </div>
       <Filtros valores={filtros} mudar={setFiltros} campos={['de', 'ate', 'vendedor', 'produto', 'origem', 'etapa']} />
 
+      <div ref={area} className="area-pdf">
       <div className="kpis" style={{ marginBottom: 16 }}>
         <Kpi t="Leads recebidos" v={fmtNum(k.total)} />
         <Kpi t="Em atendimento" v={fmtNum(k.emAtendimento)} />
@@ -131,6 +150,7 @@ export default function Dashboard() {
             <li>Valor em aberto, sem atendimento e retorno atrasado: <b>situação de agora</b>.</li>
           </ul>
         </div>
+      </div>
       </div>
     </>
   )

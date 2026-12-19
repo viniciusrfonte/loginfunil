@@ -113,7 +113,7 @@ function Kanban({ filtros, colunas, resumo, versao, recarregar }: { filtros: Dea
     setMover({ lead, destino })
   }
 
-  if (colunas.length === 0) return <div className="card vazio">Este funil ainda não tem etapas. Configure em “Configurar funis”.</div>
+  if (colunas.length === 0) return <div className="card vazio">Este funil ainda não tem etapas. Configure em Configurações → Funis.</div>
 
   return (
     <DndContext sensors={sensores} onDragStart={(ev: DragStartEvent) => setArrastando((ev.active.data.current as { lead: Lead }).lead)} onDragEnd={fim} onDragCancel={() => setArrastando(null)}>

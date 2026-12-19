@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { carregarOpcoes } from './opcoes'
 import type { Profile } from './types'
 
 interface AuthCtx {
@@ -33,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCarregando(false)
       return
     }
-    const { data } = await supabase.from('profiles').select('*').order('nome')
+    const [{ data }] = await Promise.all([supabase.from('profiles').select('*').order('nome'), carregarOpcoes().catch(() => null)])
     const lista = (data ?? []) as Profile[]
     setUsuarios(lista)
     setPerfil(lista.find((p) => p.id === s.user.id) ?? null)
