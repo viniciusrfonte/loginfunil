@@ -57,6 +57,11 @@ export interface Lead {
   fechado_em: string | null
   created_at: string
   updated_at: string
+  /** Preenchido quando a negociação foi copiada do RD Station. */
+  rd_id?: string | null
+  rd_pendencias?: string[] | null
+  rd_responsavel?: string | null
+  rd_atualizado_em?: string | null
 }
 
 export interface Atividade {

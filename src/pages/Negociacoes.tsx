@@ -110,6 +110,7 @@ function Kanban({ filtros, colunas, resumo, versao, recarregar }: { filtros: Dea
     const destino = colunas.find((c) => `col-${c.chave}` === ev.over!.id)
     const atual = lead.etapa ? String(lead.etapa) : lead.etapa_id
     if (!destino || destino.chave === atual) return
+    if (lead.rd_id) return alert('Esta negociação foi copiada do RD Station. Mova-a no RD: a mudança aparece aqui na próxima conferência.')
     setMover({ lead, destino })
   }
 

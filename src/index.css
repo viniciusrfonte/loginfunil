@@ -375,3 +375,9 @@ table.tabela { width: 100%; border-collapse: collapse; }
 .pasta-texto > span { color: #46524c; }
 .pasta-texto small { color: var(--mut); font-size: 13px; line-height: 1.45; }
 .pasta-abrir { display: inline-flex; align-items: center; gap: 6px; color: var(--verde-2); font-weight: 700; border-top: 1px solid var(--borda); padding-top: 12px; }
+.girar { animation: girar 1s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.tabela-rolagem { overflow-x: auto; margin: 8px 0; }
+.selo-rd { background: #e8f0fe; color: #1a4fb5; border: 1px solid #c6d7f7; font-weight: 700; }
+.rd-faixa { background: #eef4ff; border: 1px solid #c6d7f7; color: #1d3f7a; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; display: flex; gap: 10px; align-items: flex-start; }
+.rd-faixa ul { margin: 6px 0 0; padding-left: 18px; }

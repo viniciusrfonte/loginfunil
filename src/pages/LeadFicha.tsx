@@ -109,8 +109,21 @@ export default function LeadFicha() {
         {lead.pausado && <span className="tag amarelo"><PauseCircle size={13} /> Pausada</span>}
         {zap && <a className="btn zap" href={zap} target="_blank" rel="noopener"><MessageCircle size={16} /> WhatsApp</a>}
         {lead.telefone && <a className="btn" href={`tel:${lead.telefone.replace(/[^\d+]/g, '')}`}><Phone size={16} /> Ligar</a>}
-        <button className="btn" onClick={() => setModal('editar')}><Pencil size={16} /> Editar</button>
+        {!lead.rd_id && <button className="btn" onClick={() => setModal('editar')}><Pencil size={16} /> Editar</button>}
       </div>
+
+      {lead.rd_id && (
+        <div className="rd-faixa">
+          <span className="tag selo-rd">RD</span>
+          <div>
+            <b>Copiada do RD Station</b>{lead.rd_responsavel ? ` · responsável no RD: ${lead.rd_responsavel}` : ''}{lead.rd_atualizado_em ? ` · atualizada ${tempoRelativo(lead.rd_atualizado_em)}` : ''}.
+            <div>Para mudar dados, etapa ou responsável, faça no RD: a próxima conferência traz a mudança. Anotações e tarefas criadas aqui ficam só aqui.</div>
+            {lead.rd_pendencias && lead.rd_pendencias.length > 0 ? (
+              <><div style={{ marginTop: 6 }}><b>Falta pelo Método Rhino para esta etapa:</b></div><ul>{lead.rd_pendencias.map((p) => <li key={p}>{p}</li>)}</ul></>
+            ) : lead.status === 'aberto' && lead.etapa ? <div style={{ marginTop: 6 }}>Está de acordo com o Método Rhino para esta etapa.</div> : null}
+          </div>
+        </div>
+      )}
 
       <div className="card card-pad" style={{ marginBottom: 16 }}>
         {padrao ? (
@@ -132,18 +145,18 @@ export default function LeadFicha() {
           {al.followupVencido && <span className="tag vermelho">Follow-up vencido</span>}
           {al.semProximaAtividade && <span className="tag amarelo">Sem próxima atividade</span>}
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {lead.status === 'aberto' && (
+            {lead.status === 'aberto' && !lead.rd_id && (
               <button className="btn peq" onClick={() => salvarParcial({ pausado: !lead.pausado })}>
                 {lead.pausado ? <><PlayCircle size={14} /> Retomar</> : <><PauseCircle size={14} /> Pausar</>}
               </button>
             )}
-            {padrao && destinosPermitidos(lead).map((d) => (
+            {padrao && !lead.rd_id && destinosPermitidos(lead).map((d) => (
               <button key={d} className={`btn peq ${d === lead.etapa! + 1 ? 'pri' : ''} ${d === 8 ? 'perigo' : ''}`} onClick={() => setModal({ mover: d })}>
                 {d < lead.etapa! && lead.etapa! <= 5 ? '← ' : d === lead.etapa_anterior && lead.etapa === 8 ? 'Reabrir: ' : '→ '}
                 {etapa(d).nome}
               </button>
             ))}
-            {!padrao && (
+            {!padrao && !lead.rd_id && (
               <select className="inp" style={{ width: 'auto', padding: '5px 8px' }} value="" onChange={(ev) => { const c = colunasLivres.find((x) => x.chave === ev.target.value); if (c) setModal({ moverLivre: c }) }}>
                 <option value="">Mover para… (atual: {atualLivre.nome})</option>
                 {colunasLivres.filter((c) => c.chave !== lead.etapa_id).map((c) => <option key={c.chave} value={c.chave}>{c.nome}</option>)}
@@ -175,13 +188,13 @@ export default function LeadFicha() {
               <dl className="dados">
                 <dt>Vendedor</dt><dd>{nomeUsuario(lead.vendedor_id)}</dd>
                 <dt>Qualificação</dt><dd>
-                  <select className="inp" style={{ padding: '3px 6px', color: rotuloQualificacao(lead.qualificacao)?.cor }} value={lead.qualificacao ?? ''} onChange={(ev) => salvarParcial({ qualificacao: ev.target.value ? Number(ev.target.value) : null })}>
+                  <select className="inp" style={{ padding: '3px 6px', color: rotuloQualificacao(lead.qualificacao)?.cor }} disabled={!!lead.rd_id} value={lead.qualificacao ?? ''} onChange={(ev) => salvarParcial({ qualificacao: ev.target.value ? Number(ev.target.value) : null })}>
                     <option value="">Não informada</option>
                     {QUALIFICACOES.map((q) => <option key={q.valor} value={q.valor}>{q.valor} · {q.rotulo}</option>)}
                   </select>
                 </dd>
                 <dt>Previsão</dt><dd>
-                  <input className="inp" type="date" style={{ padding: '3px 6px' }} value={lead.previsao_fechamento ?? ''} onChange={(ev) => salvarParcial({ previsao_fechamento: ev.target.value || null })} />
+                  <input className="inp" type="date" style={{ padding: '3px 6px' }} disabled={!!lead.rd_id} value={lead.previsao_fechamento ?? ''} onChange={(ev) => salvarParcial({ previsao_fechamento: ev.target.value || null })} />
                 </dd>
                 <dt>Entrada</dt><dd>{fmtDataHora(lead.created_at)}</dd>
                 <dt>Último contato</dt><dd>{fmtDataHora(lead.ultimo_contato)}</dd>
@@ -189,7 +202,7 @@ export default function LeadFicha() {
               </dl>
               <div style={{ gridColumn: '1/-1' }}>
                 <h3 style={{ marginBottom: 8 }}>Máquinas</h3>
-                {maquinas.length === 0 ? <div className="sub">Nenhuma máquina adicionada. Use “Editar” para incluir.</div> : (
+                {maquinas.length === 0 ? <div className="sub">{lead.rd_id ? 'Nenhum produto nesta negociação no RD.' : 'Nenhuma máquina adicionada. Use “Editar” para incluir.'}</div> : (
                   <table className="tabela">
                     <thead><tr><th>Máquina</th><th className="num">Valor</th></tr></thead>
                     <tbody>{maquinas.map((m) => <tr key={m.id}><td>{m.maquina}</td><td className="num">{fmtMoeda(m.valor)}</td></tr>)}</tbody>
@@ -303,7 +316,7 @@ export default function LeadFicha() {
               <h2>Gestão</h2>
               <div className="sub" style={{ marginBottom: 10 }}>Responsável: <b>{nomeUsuario(lead.vendedor_id)}</b></div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="btn peq" onClick={() => setModal('transferir')}><Repeat size={15} /> Transferir oportunidade</button>
+                {!lead.rd_id && <button className="btn peq" onClick={() => setModal('transferir')}><Repeat size={15} /> Transferir oportunidade</button>}
                 {ehAdmin && <button className="btn peq perigo" onClick={excluir}><Trash2 size={15} /> Excluir</button>}
               </div>
             </div>

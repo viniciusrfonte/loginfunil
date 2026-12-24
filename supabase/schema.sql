@@ -348,6 +348,11 @@ end $$;
 create or replace function public.leads_antes_inserir()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
+  -- Cópia vinda do RD Station: entra como está (sem regras do Método Rhino)
+  if coalesce(current_setting('rhino.importacao', true), '') = '1' then
+    new.updated_at := now();
+    return new;
+  end if;
   if not public.usuario_ativo() and auth.uid() is not null then
     raise exception 'Usuário inativo.';
   end if;
@@ -388,6 +393,9 @@ declare
   tipo_destino text;
 begin
   new.updated_at := now();
+  if coalesce(current_setting('rhino.importacao', true), '') = '1' then
+    return new;   -- cópia vinda do RD Station
+  end if;
   new.created_at := old.created_at;
   new.criado_por := old.criado_por;
   new.funil_id := old.funil_id;          -- o funil é definido na criação
@@ -455,7 +463,8 @@ create or replace function public.leads_depois_inserir()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   insert into historico_etapas (lead_id, de, para, de_etapa_id, para_etapa_id, usuario_id, observacao)
-  values (new.id, null, new.etapa, null, new.etapa_id, auth.uid(), 'Lead cadastrado');
+  values (new.id, null, new.etapa, null, new.etapa_id, auth.uid(),
+          case when coalesce(current_setting('rhino.importacao', true), '') = '1' then 'Copiado do RD Station' else 'Lead cadastrado' end);
   return new;
 end $$;
 
@@ -469,6 +478,7 @@ begin
         when new.status = 'perdido' then 'Justificativa: ' || new.justificativa_perda || coalesce(' · ' || nullif(new.anotacao_perda, ''), '')
         when new.etapa = 7 then 'Motivo da espera: ' || new.motivo_espera
         when old.status = 'perdido' then 'Reaberto (antes: ' || coalesce(old.justificativa_perda, '') || ')'
+        when coalesce(current_setting('rhino.importacao', true), '') = '1' then 'Movido no RD Station'
       end);
   end if;
 
@@ -478,7 +488,7 @@ begin
   join jsonb_each(to_jsonb(old)) o using (key)
   where n.value is distinct from o.value
     and n.key not in ('updated_at', 'etapa_desde', 'ultimo_contato', 'etapa_anterior', 'etapa_anterior_id', 'fechado_em',
-                      'status', 'proxima_tarefa_em', 'ultima_interacao')
+                      'status', 'proxima_tarefa_em', 'ultima_interacao', 'rd_atualizado_em', 'rd_pendencias')
   having count(*) > 0;
   return new;
 end $$;
@@ -985,6 +995,7 @@ begin
     for l in
       select * from leads x
       where x.funil_id = a.funil_id
+        and x.rd_id is null            -- negociações copiadas do RD Station ficam de fora
         and (cardinality(etapas) = 0 or coalesce(x.etapa_id::text, x.etapa::text) = any (etapas))
         and case g
               when 'venda_fechada' then x.status = 'ganho' and x.fechado_em > a.created_at and x.fechado_em <= now() - make_interval(secs => h * 3600)
@@ -1173,3 +1184,446 @@ create policy opcoes_admin on public.opcoes for all to authenticated using (publ
 grant select, insert, update, delete on public.opcoes to authenticated;
 revoke all on public.opcoes, public.sistema_marcos from anon;
 revoke all on public.sistema_marcos from authenticated;
+
+-- =====================================================================
+-- 12. INTEGRAÇÃO RD STATION CRM (cópia só de ida: RD → este CRM)
+--     A função de borda "sincronizar-rd" busca os dados na API do RD e
+--     chama as funções rd_aplicar_* abaixo. As negociações copiadas
+--     entram como estão no RD (sem as regras do Método Rhino) e ficam
+--     marcadas com o que falta pelo método (rd_pendencias).
+-- =====================================================================
+alter table public.leads         add column if not exists rd_id text;
+alter table public.leads         add column if not exists rd_atualizado_em timestamptz;
+alter table public.leads         add column if not exists rd_pendencias text[] not null default '{}';
+alter table public.leads         add column if not exists rd_responsavel text;
+alter table public.atividades    add column if not exists rd_id text;
+alter table public.lead_maquinas add column if not exists rd_id text;
+alter table public.funis         add column if not exists rd_pipeline_id text;
+alter table public.funil_etapas  add column if not exists rd_stage_id text;
+alter table public.profiles      add column if not exists rd_user_id text;
+create unique index if not exists leads_rd_idx      on public.leads (rd_id) where rd_id is not null;
+create unique index if not exists atividades_rd_idx on public.atividades (rd_id) where rd_id is not null;
+create unique index if not exists funis_rd_idx      on public.funis (rd_pipeline_id) where rd_pipeline_id is not null;
+create unique index if not exists etapas_rd_idx     on public.funil_etapas (rd_stage_id) where rd_stage_id is not null;
+
+-- Para onde vai cada etapa do RD
+create table if not exists public.rd_etapas (
+  rd_stage_id     text primary key,
+  rd_pipeline_id  text not null,
+  rd_funil_nome   text,
+  rd_etapa_nome   text,
+  rd_ordem        integer,
+  funil_id        uuid references public.funis (id) on delete set null,
+  etapa           smallint check (etapa between 1 and 8),   -- quando vai para o Funil Padrão
+  etapa_id        uuid references public.funil_etapas (id) on delete set null,
+  atualizado_em   timestamptz not null default now()
+);
+
+create table if not exists public.rd_usuarios (
+  rd_user_id  text primary key,
+  nome        text,
+  email       text,
+  ativo       boolean,
+  profile_id  uuid references public.profiles (id) on delete set null
+);
+
+create table if not exists public.rd_config (
+  id       integer primary key default 1 check (id = 1),
+  url      text,           -- endereço da função sincronizar-rd
+  segredo  text,           -- protege o webhook e o agendador
+  ativo    boolean not null default false,
+  atualizado_em timestamptz not null default now()
+);
+
+create table if not exists public.rd_sync_estado (
+  id                     integer primary key default 1 check (id = 1),
+  fase                   text not null default 'parado',   -- parado | funis | negociacoes | anotacoes | tarefas | concluido
+  pagina                 integer not null default 1,
+  inicio_importacao      timestamptz,
+  fim_importacao         timestamptz,
+  ultima_sincronizacao   timestamptz,
+  negociacoes            integer not null default 0,
+  anotacoes              integer not null default 0,
+  tarefas                integer not null default 0,
+  ultimo_erro            text,
+  ultimo_erro_em         timestamptz,
+  atualizado_em          timestamptz not null default now()
+);
+alter table public.rd_sync_estado add column if not exists cursor text;            -- próxima página (quando o RD manda)
+alter table public.rd_sync_estado add column if not exists janela date;            -- mês sendo lido (anotações/tarefas)
+alter table public.rd_sync_estado add column if not exists travado_ate timestamptz; -- evita duas execuções ao mesmo tempo
+alter table public.rd_sync_estado add column if not exists webhooks boolean not null default false;
+alter table public.rd_sync_estado add column if not exists primeira_data timestamptz;
+alter table public.rd_sync_estado add column if not exists ativo boolean not null default false;   -- espelho de rd_config.ativo, para a tela     -- negociação mais antiga do RD
+insert into public.rd_sync_estado (id) values (1) on conflict do nothing;
+
+create table if not exists public.rd_log (
+  id          bigint generated always as identity primary key,
+  nivel       text not null default 'info',
+  mensagem    text not null,
+  created_at  timestamptz not null default now()
+);
+
+-- Normaliza texto para comparar nomes ("Em qualificação" = "em qualificacao")
+create or replace function public.rd_norm(t text)
+returns text language sql immutable as $$
+  select lower(trim(regexp_replace(translate(coalesce(t, ''),
+    'ÁÀÂÃÄáàâãäÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ', 'AAAAAaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn'), '\s+', ' ', 'g')))
+$$;
+
+-- Etapa do Funil Padrão com o mesmo nome (ou nulo)
+create or replace function public.rd_etapa_padrao(nome text)
+returns smallint language sql immutable as $$
+  select case rd_norm(nome)
+    when 'sem contato' then 1 when 'em qualificacao' then 2 when 'qualificacao' then 2
+    when 'em andamento' then 3 when 'proposta enviada' then 4 when 'em fechamento' then 5
+    when 'maquina vendida' then 6 when 'vendido' then 6 when 'interesse futuro' then 7
+    when 'desqualificado' then 8 end::smallint
+$$;
+
+-- Funis e etapas do RD. Um funil cujas etapas têm todas o mesmo nome das
+-- etapas do Funil Padrão (ex.: FUNIL 2027) vai para o Funil Padrão.
+-- Os demais viram funis espelho "RD · nome", com as mesmas etapas.
+create or replace function public.rd_aplicar_funis(lista jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare p jsonb; st jsonb; f_id uuid; e_id uuid; todas_batem boolean; n int := 0; v_ordem int;
+begin
+  for p in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
+    select coalesce(bool_and(rd_etapa_padrao(x ->> 'name') is not null), false) into todas_batem
+    from jsonb_array_elements(coalesce(p -> 'deal_stages', '[]'::jsonb)) x;
+
+    if todas_batem then
+      f_id := funil_padrao_id();
+    else
+      select id into f_id from funis where rd_pipeline_id = p ->> 'id';
+      if f_id is null then
+        insert into funis (nome, ordem, rd_pipeline_id) values ('RD · ' || coalesce(p ->> 'name', 'Funil'), 50 + coalesce((p ->> 'order')::int, 0), p ->> 'id')
+        returning id into f_id;
+      else
+        update funis set nome = 'RD · ' || coalesce(p ->> 'name', 'Funil') where id = f_id;
+      end if;
+    end if;
+
+    v_ordem := 0;
+    for st in select * from jsonb_array_elements(coalesce(p -> 'deal_stages', '[]'::jsonb)) x order by coalesce((x ->> 'order')::int, 0) loop
+      e_id := null;
+      if not todas_batem then
+        select id into e_id from funil_etapas where rd_stage_id = st ->> 'id';
+        if e_id is null then
+          insert into funil_etapas (funil_id, nome, ordem, tipo, rd_stage_id, cor)
+          values (f_id, coalesce(st ->> 'name', 'Etapa'), v_ordem, 'aberta', st ->> 'id', '#64748b') returning id into e_id;
+        else
+          update funil_etapas set nome = coalesce(st ->> 'name', nome), ordem = v_ordem where id = e_id;
+        end if;
+      end if;
+      insert into rd_etapas (rd_stage_id, rd_pipeline_id, rd_funil_nome, rd_etapa_nome, rd_ordem, funil_id, etapa, etapa_id, atualizado_em)
+      values (st ->> 'id', p ->> 'id', p ->> 'name', st ->> 'name', v_ordem, f_id,
+              case when todas_batem then rd_etapa_padrao(st ->> 'name') end, e_id, now())
+      on conflict (rd_stage_id) do update set rd_funil_nome = excluded.rd_funil_nome, rd_etapa_nome = excluded.rd_etapa_nome,
+        rd_ordem = excluded.rd_ordem, funil_id = excluded.funil_id, etapa = excluded.etapa, etapa_id = excluded.etapa_id, atualizado_em = now();
+      v_ordem := v_ordem + 1;
+    end loop;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- Usuários do RD: ligados aos usuários deste CRM pelo e-mail
+create or replace function public.rd_aplicar_usuarios(lista jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare u jsonb; pid uuid; n int := 0;
+begin
+  for u in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
+    select id into pid from profiles where lower(email) = lower(u ->> 'email') limit 1;
+    insert into rd_usuarios (rd_user_id, nome, email, ativo, profile_id)
+    values (u ->> 'id', u ->> 'name', u ->> 'email', coalesce((u ->> 'active')::boolean, true), pid)
+    on conflict (rd_user_id) do update set nome = excluded.nome, email = excluded.email, ativo = excluded.ativo, profile_id = excluded.profile_id;
+    if pid is not null then update profiles set rd_user_id = u ->> 'id' where id = pid; end if;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- Usuário deste CRM correspondente a um usuário do RD (pelo id ou e-mail)
+create or replace function public.rd_perfil(rd_user jsonb)
+returns uuid language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select profile_id from rd_usuarios where rd_user_id = coalesce(rd_user ->> 'id', rd_user ->> '_id')),
+    (select id from profiles where lower(email) = lower(rd_user ->> 'email') limit 1))
+$$;
+
+-- Valor de um campo personalizado do RD pelo nome (rótulo)
+create or replace function public.rd_campo(d jsonb, variedades text[])
+returns text language sql immutable as $$
+  select nullif(trim(coalesce(c ->> 'value', '')), '')
+  from jsonb_array_elements(coalesce(d -> 'deal_custom_fields', '[]'::jsonb)) c
+  where rd_norm(coalesce(c -> 'custom_field' ->> 'label', c ->> 'label', c -> 'custom_field' ->> 'name')) = any (variedades)
+  limit 1
+$$;
+
+-- Aplica uma negociação do RD (cria ou atualiza a cópia)
+create or replace function public.rd_aplicar_negociacao(d jsonb)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  rid text := coalesce(d ->> 'id', d ->> '_id');
+  stage_id text := coalesce(d -> 'deal_stage' ->> 'id', d -> 'deal_stage' ->> '_id', d ->> 'deal_stage_id');
+  m record; atual record; lid uuid; vend uuid;
+  ct jsonb := coalesce(d -> 'contacts' -> 0, '{}'::jsonb);
+  fone text; mail text; venceu text; v_etapa smallint; v_etapa_id uuid; v_funil uuid; v_status text; justif text; p jsonb;
+begin
+  if rid is null then return null; end if;
+  perform set_config('rhino.importacao', '1', true);
+
+  select * into m from rd_etapas where rd_stage_id = stage_id;
+  v_funil := coalesce(m.funil_id, funil_padrao_id());
+  venceu := lower(coalesce(d ->> 'win', 'null'));
+  justif := coalesce(nullif(d -> 'deal_lost_reason' ->> 'name', ''), nullif(d ->> 'lost_reason', ''), 'Perdido no RD Station');
+
+  if v_funil = funil_padrao_id() then
+    v_etapa := case when venceu = 'true' then 6 when venceu = 'false' then 8 else coalesce(m.etapa, 1) end;
+    v_etapa_id := null;
+    v_status := case v_etapa when 6 then 'ganho' when 8 then 'perdido' else 'aberto' end;
+  else
+    v_etapa := null;
+    v_etapa_id := coalesce(m.etapa_id, (select id from funil_etapas where funil_id = v_funil order by ordem limit 1));
+    v_status := case venceu when 'true' then 'ganho' when 'false' then 'perdido' else 'aberto' end;
+  end if;
+
+  vend := coalesce(rd_perfil(d -> 'user'),
+                   (select id from profiles where papel = 'admin' and ativo order by created_at limit 1));
+  fone := coalesce(ct -> 'phones' -> 0 ->> 'phone', rd_campo(d, array['whatsapp', 'telefone', 'celular']));
+  mail := coalesce(ct -> 'emails' -> 0 ->> 'email', rd_campo(d, array['e-mail', 'email']));
+
+  select id, etapa, etapa_id, etapa_desde into atual from leads where rd_id = rid;
+  if atual.id is null then
+    insert into leads (rd_id, nome, empresa, whatsapp, email, cidade, estado, setor, origem, valor_estimado,
+      funil_id, etapa, etapa_id, etapa_desde, status, pausado, qualificacao, previsao_fechamento,
+      vendedor_id, criado_por, justificativa_perda, fechado_em, created_at, ultima_interacao, rd_atualizado_em, rd_responsavel,
+      necessidade_confirmada)
+    values (rid, coalesce(nullif(d ->> 'name', ''), ct ->> 'name', 'Sem nome'), d -> 'organization' ->> 'name', fone, mail,
+      rd_campo(d, array['cidade']), upper(left(rd_campo(d, array['estado', 'uf']), 2)),
+      rd_campo(d, array['setor de atuacao', 'setor', 'segmento']), d -> 'deal_source' ->> 'name',
+      nullif(d ->> 'amount_total', '')::numeric,
+      v_funil, v_etapa, v_etapa_id, coalesce((d ->> 'updated_at')::timestamptz, now()), v_status,
+      coalesce((d ->> 'hold')::boolean, false), (case when (d ->> 'rating') ~ '^[1-5]$' then (d ->> 'rating')::smallint end),
+      nullif(left(d ->> 'prediction_date', 10), '')::date,
+      vend, null, case when v_status = 'perdido' then justif end, nullif(d ->> 'closed_at', '')::timestamptz,
+      coalesce((d ->> 'created_at')::timestamptz, now()), coalesce((d ->> 'updated_at')::timestamptz, now()), now(),
+      d -> 'user' ->> 'name', v_etapa is not null and v_etapa >= 3)
+    returning id into lid;
+  else
+    lid := atual.id;
+    update leads set
+      nome = coalesce(nullif(d ->> 'name', ''), nome),
+      empresa = coalesce(d -> 'organization' ->> 'name', empresa),
+      whatsapp = coalesce(fone, whatsapp), email = coalesce(mail, email),
+      cidade = coalesce(rd_campo(d, array['cidade']), cidade),
+      estado = coalesce(upper(left(rd_campo(d, array['estado', 'uf']), 2)), estado),
+      setor = coalesce(rd_campo(d, array['setor de atuacao', 'setor', 'segmento']), setor),
+      origem = coalesce(d -> 'deal_source' ->> 'name', origem),
+      funil_id = v_funil, etapa = v_etapa, etapa_id = v_etapa_id, status = v_status,
+      etapa_anterior = case when etapa is distinct from v_etapa then etapa else etapa_anterior end,
+      etapa_anterior_id = case when etapa_id is distinct from v_etapa_id then etapa_id else etapa_anterior_id end,
+      etapa_desde = case when etapa is distinct from v_etapa or etapa_id is distinct from v_etapa_id then now() else etapa_desde end,
+      pausado = coalesce((d ->> 'hold')::boolean, pausado),
+      qualificacao = coalesce(case when (d ->> 'rating') ~ '^[1-5]$' then (d ->> 'rating')::smallint end, qualificacao),
+      previsao_fechamento = coalesce(nullif(left(d ->> 'prediction_date', 10), '')::date, previsao_fechamento),
+      vendedor_id = vend,
+      justificativa_perda = case when v_status = 'perdido' then coalesce(justificativa_perda, justif) end,
+      fechado_em = nullif(d ->> 'closed_at', '')::timestamptz,
+      rd_atualizado_em = now(), rd_responsavel = d -> 'user' ->> 'name'
+    where id = lid;
+  end if;
+
+  -- Produtos da negociação viram as máquinas do lead
+  if jsonb_typeof(d -> 'deal_products') = 'array' then
+    delete from lead_maquinas where lead_id = lid;
+    for p in select * from jsonb_array_elements(d -> 'deal_products') loop
+      insert into lead_maquinas (lead_id, maquina, valor, rd_id)
+      values (lid, coalesce(p ->> 'name', 'Produto'),
+              coalesce(nullif(p ->> 'total', '')::numeric, nullif(p ->> 'price', '')::numeric * coalesce(nullif(p ->> 'amount', '')::numeric, 1)),
+              coalesce(p ->> 'id', p ->> '_id'));
+    end loop;
+  end if;
+  -- O valor total oficial é o do RD
+  update leads set valor_estimado = coalesce(nullif(d ->> 'amount_total', '')::numeric, valor_estimado) where id = lid;
+
+  perform rd_atualizar_pendencias(lid);
+  perform set_config('rhino.importacao', '', true);
+  return lid;
+end $$;
+
+-- O que falta pelo Método Rhino para estar na etapa atual
+create or replace function public.rd_atualizar_pendencias(lid uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare l public.leads; pend text[] := '{}'; e int;
+begin
+  select * into l from leads where id = lid;
+  if l.id is null or l.etapa is null then
+    update leads set rd_pendencias = '{}' where id = lid; return;
+  end if;
+  -- critérios acumulados de todas as etapas do caminho principal até a atual
+  if l.etapa between 2 and 6 then
+    for e in 2 .. l.etapa loop
+      pend := pend || pendencias_etapa(l, e::smallint);
+    end loop;
+  elsif l.etapa = 7 then
+    pend := pendencias_etapa(l, 7::smallint);
+  end if;
+  pend := array(select x from unnest(pend) with ordinality t(x, o)
+                where x not in ('Necessidade real de máquina confirmada', 'Cliente decidiu pela compra',
+                                'Dados para contrato solicitados', 'Pedido assinado', 'Entrada paga ou financiamento aprovado')
+                group by x order by min(o));
+  perform set_config('rhino.importacao', '1', true);
+  update leads set rd_pendencias = pend where id = lid;
+end $$;
+
+-- Anotações e interações do RD viram atividades concluídas
+create or replace function public.rd_aplicar_atividades(lista jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare a jsonb; lid uuid; n int := 0; afetados uuid[] := '{}'; v_tipo text;
+begin
+  for a in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
+    select id into lid from leads where rd_id = a ->> 'deal_id';
+    continue when lid is null;
+    continue when lower(coalesce(a ->> 'type', '')) in ('resource_log', 'workflow_recursive_limit');
+    v_tipo := case lower(coalesce(a ->> 'type', 'note'))
+      when 'email' then 'email' when 'response' then 'email' when 'call' then 'ligacao'
+      when 'messenger' then 'whatsapp' when 'whatsapp_audio' then 'whatsapp' when 'whatsapp_transcription' then 'whatsapp'
+      else 'nota' end;
+    insert into atividades (rd_id, lead_id, tipo, descricao, concluida_em, usuario_id, created_at)
+    values ('nota:' || coalesce(a ->> 'id', a ->> '_id'), lid, v_tipo,
+            case when lower(coalesce(a ->> 'type', 'note')) in ('note', 'email', 'call', 'messenger', 'response', 'whatsapp_audio', 'whatsapp_transcription')
+                 then coalesce(a ->> 'text', '') else '[RD · ' || (a ->> 'type') || '] ' || coalesce(a ->> 'text', '') end,
+            coalesce((a ->> 'date')::timestamptz, now()),
+            (select profile_id from rd_usuarios where rd_user_id = a ->> 'user_id'),
+            coalesce((a ->> 'date')::timestamptz, now()))
+    on conflict (rd_id) where rd_id is not null do update set descricao = excluded.descricao, concluida_em = excluded.concluida_em;
+    n := n + 1; afetados := afetados || lid;
+  end loop;
+  perform rd_atualizar_pendencias(x) from (select distinct unnest(afetados) x) t;
+  return n;
+end $$;
+
+-- Tarefas do RD viram tarefas (pendentes ou concluídas)
+create or replace function public.rd_aplicar_tarefas(lista jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare t jsonb; lid uuid; n int := 0; afetados uuid[] := '{}'; quando timestamptz; usuario uuid;
+begin
+  for t in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
+    select id into lid from leads where rd_id = coalesce(t ->> 'deal_id', t -> 'deal' ->> 'id');
+    continue when lid is null;
+    quando := case when nullif(t ->> 'date', '') is null then null
+                   else ((left(t ->> 'date', 10) || ' ' || coalesce(nullif(t ->> 'hour', ''), '09:00'))::timestamp at time zone 'America/Sao_Paulo') end;
+    usuario := (select profile_id from rd_usuarios where rd_user_id = coalesce(t ->> 'user_id', t -> 'user_ids' ->> 0, t -> 'users' -> 0 ->> 'id'));
+    insert into atividades (rd_id, lead_id, tipo, descricao, agendada_para, concluida_em, usuario_id)
+    values ('tarefa:' || coalesce(t ->> 'id', t ->> '_id'), lid,
+            case lower(coalesce(t ->> 'type', 'task')) when 'call' then 'ligacao' when 'email' then 'email' when 'meeting' then 'reuniao'
+              when 'visit' then 'visita' when 'whatsapp' then 'whatsapp' else 'tarefa' end,
+            concat_ws(' · ', nullif(t ->> 'subject', ''), nullif(t ->> 'notes', '')),
+            quando,
+            case when coalesce((t ->> 'done')::boolean, false) then coalesce(nullif(t ->> 'done_date', '')::timestamptz, now()) end,
+            usuario)
+    on conflict (rd_id) where rd_id is not null do update set
+      tipo = excluded.tipo, descricao = excluded.descricao, agendada_para = excluded.agendada_para, concluida_em = excluded.concluida_em;
+    n := n + 1; afetados := afetados || lid;
+  end loop;
+  perform rd_atualizar_pendencias(x) from (select distinct unnest(afetados) x) t;
+  return n;
+end $$;
+
+create or replace function public.rd_excluir_negociacao(rid text)
+returns void language sql security definer set search_path = public as $$
+  delete from leads where rd_id = rid
+$$;
+
+create or replace function public.rd_aplicar_negociacoes(lista jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare d jsonb; n int := 0;
+begin
+  for d in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
+    perform rd_aplicar_negociacao(d);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- Segurança: só a função de borda (service_role) aplica dados; o admin lê o estado
+alter table public.rd_etapas      enable row level security;
+alter table public.rd_usuarios    enable row level security;
+alter table public.rd_config      enable row level security;
+alter table public.rd_sync_estado enable row level security;
+alter table public.rd_log         enable row level security;
+drop policy if exists rd_etapas_ler on public.rd_etapas;
+drop policy if exists rd_usuarios_ler on public.rd_usuarios;
+drop policy if exists rd_estado_ler on public.rd_sync_estado;
+drop policy if exists rd_log_ler on public.rd_log;
+create policy rd_etapas_ler   on public.rd_etapas      for select to authenticated using (public.eh_admin());
+create policy rd_usuarios_ler on public.rd_usuarios    for select to authenticated using (public.eh_admin());
+create policy rd_estado_ler   on public.rd_sync_estado for select to authenticated using (public.eh_admin());
+create policy rd_log_ler      on public.rd_log         for select to authenticated using (public.eh_admin());
+grant select on public.rd_etapas, public.rd_usuarios, public.rd_sync_estado, public.rd_log to authenticated;
+revoke all on public.rd_config from anon, authenticated;   -- guarda o segredo: nenhum usuário lê
+
+do $$ declare f text; begin
+  foreach f in array array['rd_aplicar_funis(jsonb)', 'rd_aplicar_usuarios(jsonb)', 'rd_aplicar_negociacao(jsonb)', 'rd_aplicar_negociacoes(jsonb)',
+                           'rd_aplicar_atividades(jsonb)', 'rd_aplicar_tarefas(jsonb)', 'rd_excluir_negociacao(text)', 'rd_atualizar_pendencias(uuid)', 'rd_perfil(jsonb)'] loop
+    execute format('revoke execute on function public.%s from public, anon, authenticated', f);
+    if exists (select 1 from pg_roles where rolname = 'service_role') then
+      execute format('grant execute on function public.%s to service_role', f);
+    end if;
+  end loop;
+end $$;
+
+-- Agendador: chama a função sincronizar-rd a cada 5 minutos (depois de ativada na tela)
+create or replace function public.rd_chamar_sincronizacao()
+returns void language plpgsql security definer set search_path = public as $$
+declare c record;
+begin
+  select * into c from rd_config where id = 1 and ativo and url is not null;
+  if c.url is null then return; end if;
+  perform net.http_post(url := c.url, body := '{"acao":"agendada"}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-segredo', c.segredo),
+    timeout_milliseconds := 60000);
+end $$;
+revoke execute on function public.rd_chamar_sincronizacao() from public, anon, authenticated;
+
+do $$ begin
+  create extension if not exists pg_net;
+  create extension if not exists pg_cron with schema pg_catalog;
+  perform cron.schedule('rhino-rd-sincronizacao', '*/5 * * * *', 'select public.rd_chamar_sincronizacao()');
+exception when others then
+  raise notice 'Não foi possível agendar a sincronização com o RD (%). Ative as extensões pg_cron e pg_net em Database > Extensions e rode este arquivo de novo.', sqlerrm;
+end $$;
+
+create or replace function public.rd_excluir_tarefa(tid text)
+returns void language sql security definer set search_path = public as $$
+  delete from atividades where rd_id = 'tarefa:' || tid
+$$;
+revoke execute on function public.rd_excluir_tarefa(text) from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.rd_excluir_tarefa(text) to service_role;
+    grant select, insert, update on public.rd_config, public.rd_sync_estado to service_role;
+    grant insert on public.rd_log to service_role;
+  end if;
+end $$;
+
+-- Trava simples para não rodar duas sincronizações ao mesmo tempo
+create or replace function public.rd_travar(segundos integer)
+returns boolean language plpgsql security definer set search_path = public as $$
+begin
+  update rd_sync_estado set travado_ate = now() + make_interval(secs => segundos)
+  where id = 1 and (travado_ate is null or travado_ate < now());
+  return found;
+end $$;
+create or replace function public.rd_destravar()
+returns void language sql security definer set search_path = public as $$
+  update rd_sync_estado set travado_ate = null where id = 1
+$$;
+revoke execute on function public.rd_travar(integer), public.rd_destravar() from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function public.rd_travar(integer), public.rd_destravar() to service_role;
+  end if;
+end $$;

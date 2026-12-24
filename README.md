@@ -22,6 +22,7 @@ CRM comercial próprio da Rhino Máquinas, baseado no **Funil Padrão** (8 etapa
 - **Relatórios (gestão):** desempenho por vendedor, conversão entre etapas, tempo médio de fechamento, motivos de perda, produtos, origens, desempenho mensal e oportunidades paradas. Exportação para Excel.
 - **Material de apoio:** catálogos, tabelas, vídeos e QR codes da pasta INTERFORM do Drive (`src/lib/material.ts`). Botão **Treinamento** no topo do menu.
 - **Automações (gestão):** o usuário escreve um comando, a IA (Edge Function `interpretar-automacao`) monta a regra, o usuário confere e ativa. O motor `executar_automacoes()` roda a cada 15 min pelo pg_cron. Avisos aparecem em **Notificações**.
+- **Integração RD Station (admin, Configurações):** cópia só de ida do RD Station CRM. A Edge Function `sincronizar-rd` (segredo `RD_TOKEN`, Verify JWT desligado) importa funis, usuários, negociações, anotações e tarefas, confere a cada 5 min pelo pg_cron + pg_net e recebe webhooks quando o plano permite. Negociações copiadas ficam com `rd_id`, são somente leitura aqui e mostram `rd_pendencias` pelo Método Rhino.
 - **Configurações (admin):** funis (criar, editar etapas, excluir), usuários e as listas de máquinas, fontes, motivos de perda e segmentos (tabela `opcoes`).
 - **PDF:** Dashboard (imagem dos indicadores e gráficos) e Relatórios (tabelas) exportam em PDF (`src/lib/pdf.ts`).
 - **Usuários (admin):** cadastro, perfis de acesso (Administrador, Gestor comercial, Vendedor) e ativação ou desativação.

@@ -1,58 +1,114 @@
-# Como aplicar a atualização no CRM (versão 5: Painel de configurações e PDF)
+# Como aplicar a atualização no CRM (versão 6: cópia do RD Station)
 
-São 2 passos e levam uns 10 minutos.
+São 5 passos e levam uns 20 minutos. Depois disso, o CRM copia sozinho tudo o que acontece no RD Station.
 
-> Se você ainda não aplicou a **versão 4 (Automações)**, faça primeiro os passos 2, 3 e 4 do guia da versão 4: agendador, chave da IA e função `interpretar-automacao`. Esses passos continuam valendo e estão resumidos no fim deste arquivo.
+> Esta versão já inclui tudo das versões anteriores. Se você não aplicou a 5 ou a 5.1, basta seguir este guia.
 
 ## Passo 1. Atualizar o banco no Supabase
 
-1. No Supabase: **SQL Editor → New query**.
-2. Cole todo o arquivo `supabase/schema.sql` desta versão e clique em **Run**. Se aparecer o aviso "destructive operation", clique em **Run this query**.
-3. Deve aparecer **Success**.
+1. No Supabase, abra **Database → Extensions**. Procure e ative **pg_cron** e **pg_net**, se ainda não estiverem ativas.
+2. Vá em **SQL Editor → New query**.
+3. Cole todo o arquivo `supabase/schema.sql` desta versão e clique em **Run**. Se aparecer o aviso "destructive operation", clique em **Run this query**.
+4. Deve aparecer **Success**.
 
-Na primeira vez, o script cria as listas de máquinas, fontes, motivos de perda e segmentos com os valores que o CRM já usava. Rodar o script de novo **não** traz de volta itens que você excluiu.
+## Passo 2. Pegar o token do RD Station
 
-## Passo 2. Atualizar o código no GitHub (repositório `loginfunil`)
+1. Entre no **RD Station CRM** com um usuário **administrador**. O token de um vendedor pode não enxergar as negociações dos outros.
+2. Clique no seu nome, no canto superior direito, e depois em **Perfil**.
+3. Copie o **Token**.
 
-1. Descompacte o `rhino-crm-v5.zip`.
+O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não cole no código, no GitHub nem na Vercel.
+
+## Passo 3. Guardar o token no Supabase
+
+1. No Supabase: **Edge Functions → Secrets** (ou Settings → Edge Functions → Secrets).
+2. Clique em **Add new secret**:
+   - Name: `RD_TOKEN`
+   - Value: o token copiado no passo 2.
+3. Clique em **Save**.
+
+## Passo 4. Publicar a função que copia o RD
+
+1. No Supabase: **Edge Functions → Deploy a new function → Via Editor**.
+2. Nome da função: `sincronizar-rd` (exatamente assim).
+3. Apague o exemplo e cole todo o arquivo `supabase/functions/sincronizar-rd/index.ts`.
+4. Clique em **Deploy function**.
+5. Depois de publicada, abra a função, vá em **Details** (ou Settings) e **desligue "Verify JWT"** (ou "Enforce JWT verification"). Clique em **Save**.
+   - Isso é necessário porque o RD avisa as novidades sem login. A própria função confere quem está chamando: só um administrador do CRM, ou o RD com uma senha que o CRM gera sozinho.
+
+## Passo 5. Atualizar o código no GitHub (repositório `loginfunil`)
+
+1. Descompacte o `rhino-crm-v6.zip`.
 2. No GitHub, abra o **loginfunil** e clique em **Add file → Upload files**.
 3. Arraste:
    - as pastas `src` e `supabase`;
-   - os arquivos **`package.json`** e **`package-lock.json`** (importante: esta versão usa bibliotecas novas para gerar o PDF; sem esses dois arquivos a publicação na Vercel falha);
+   - os arquivos `package.json` e `package-lock.json`;
    - o arquivo `ATUALIZACAO.md`.
 4. Clique em **Commit changes**. A Vercel publica em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
 
+## Ligar a cópia
+
+1. No CRM, entre como administrador e abra **Configurações → Integração RD Station**.
+2. Clique em **Testar conexão**. Devem aparecer os funis e os usuários do seu RD.
+3. Clique em **Ligar e importar**.
+   - A importação começa na hora e anda enquanto a tela estiver aberta.
+   - Se você fechar a tela, ela continua sozinha a cada 5 minutos.
+   - Com muitas negociações, pode levar de alguns minutos a algumas horas. O RD libera no máximo 120 consultas por minuto.
+4. No fim, o status muda para **Ativa**.
+
 ---
 
-## O que mudou
+## Como a cópia funciona
 
-### Menu **Configurações** (somente administrador)
-É um painel com 6 abas:
+**Só de ida.** O CRM lê o RD e não altera nada lá. A equipe continua trabalhando no RD durante o teste.
 
-| Aba | O que dá para fazer |
+**O que é copiado:**
+- funis e etapas;
+- negociações, com contato, WhatsApp, e-mail, empresa, valor, produtos (que viram máquinas), fonte, qualificação, previsão de fechamento e responsável;
+- anotações, ligações, e-mails e mensagens (aparecem na linha do tempo);
+- tarefas, pendentes e concluídas.
+
+**Quando atualiza:**
+- **Com webhooks** (o CRM tenta ligar sozinho; depende do plano do RD): a negociação aparece aqui segundos depois de criada ou alterada no RD.
+- **Sem webhooks:** o CRM confere o RD **a cada 5 minutos**.
+- A tela mostra qual dos dois está valendo.
+
+**Para onde vai cada negociação:**
+- Funil do RD com as mesmas etapas do Método Rhino (ex.: FUNIL 2027) → **Funil Padrão**, na etapa de mesmo nome.
+- Outros funis do RD → viram funis próprios aqui, com nome começando por **"RD ·"**.
+- Ganha no RD → **6. Máquina vendida**.
+- Perdida → **8. Desqualificado**, com o motivo de perda do RD.
+- Congelada → **Pausada**.
+
+**Vendedores:**
+- O responsável no RD é ligado ao usuário do CRM que tem **o mesmo e-mail**.
+- Sem usuário com o mesmo e-mail, a negociação fica com o administrador e o cartão mostra o nome do responsável no RD.
+- Para corrigir, crie a conta em Configurações → Usuários com o e-mail do RD. Na próxima atualização daquela negociação, ela passa para ele.
+
+**Método Rhino:**
+- As negociações entram **como estão no RD**: as travas do Funil Padrão não impedem a cópia.
+- Cada uma mostra o selo **RD · falta N**. Na ficha, aparece a lista do que falta pelo Método Rhino para a etapa em que ela está (ex.: WhatsApp, valor de cada máquina, setor).
+
+**Regras durante o teste:**
+- Negociações copiadas **não podem ser editadas nem movidas** aqui. Altere no RD e a mudança aparece aqui.
+- Anotações e tarefas que você criar aqui ficam só aqui.
+- As **automações** do CRM não agem sobre negociações copiadas do RD.
+- Negociação **excluída** no RD some daqui na hora com webhooks ligados. Sem webhooks, exclua aqui manualmente.
+
+**Pausar:** o botão **Pausar cópia** para a atualização e desliga os webhooks. O que já foi copiado continua aqui. **Retomar cópia** traz o que mudou no RD durante a pausa.
+
+## Se algo der errado
+
+| Mensagem | O que fazer |
 |---|---|
-| **Funis** | Ver **Meus funis**; **Adicionar novo funil**; **Editar etapas** (adicionar, excluir, renomear, reordenar e escolher a cor); **Excluir** um funil sem negociações |
-| **Usuários** | Criar usuários, mudar o perfil de acesso, ativar e desativar |
-| **Máquinas** | Adicionar ou excluir máquinas: as sugestões do cadastro e do filtro |
-| **Fontes** | Adicionar ou excluir as origens do lead |
-| **Motivos de perda** | Adicionar ou excluir. Cada motivo pode ter um texto de "quando usar", que aparece para o vendedor |
-| **Segmentos** | Adicionar ou excluir os setores de atuação |
+| "O banco ainda não tem a integração" | Refaça o passo 1. |
+| "Não foi possível falar com a função sincronizar-rd" | Refaça o passo 4: confira o nome da função e se "Verify JWT" está desligado. |
+| "Falta o segredo RD_TOKEN" | Refaça o passo 3. Depois de salvar o segredo, publique a função de novo (Deploy). |
+| "O RD recusou o token (401)" | O token está errado ou foi trocado no RD. Copie de novo e atualize o segredo `RD_TOKEN`. |
+| "Não foi possível ligar os webhooks" | O seu plano do RD não tem webhooks. A cópia funciona do mesmo jeito, a cada 5 minutos. |
+| A importação não anda com a tela fechada | Em **Integrations → Cron** deve existir o job `rhino-rd-sincronizacao`. Se não existir, ative pg_cron e pg_net (passo 1, item 1) e rode o `schema.sql` de novo. |
 
-- O menu "Usuários" saiu do menu principal e foi para Configurações. O link antigo continua funcionando.
-- **Excluir um item da lista não muda os leads que já usam esse valor.** Ele só deixa de aparecer como opção nos próximos cadastros.
-- Não é possível excluir um funil que tem negociações. Nesse caso, abra "Editar etapas" e desmarque "Funil ativo".
-- O Funil Padrão (Método Rhino) continua protegido.
-
-### Exportar em PDF
-- **Dashboard:** botão **Exportar PDF**. O arquivo traz os indicadores e os gráficos, com os filtros aplicados no cabeçalho.
-- **Relatórios:**
-  - **Exportar tudo em PDF**: todos os relatórios num arquivo só;
-  - botão **PDF** em cada relatório, para exportar só aquele;
-  - o Excel continua disponível.
-
----
-
-## Lembrete: configurações da versão 4 (Automações)
-1. **Agendador:** em Integrations → Cron deve existir o job `rhino-automacoes`. Se não existir, ative **pg_cron** em Database → Extensions e rode o `schema.sql` de novo.
-2. **Chave da IA:** crie em console.anthropic.com → API Keys. Depois cadastre no Supabase em Edge Functions → Secrets, com o nome `ANTHROPIC_API_KEY`.
-3. **Função de IA:** em Edge Functions → Deploy a new function → Via Editor, use o nome `interpretar-automacao` e cole o arquivo `supabase/functions/interpretar-automacao/index.ts`.
+## Lembrete: automações (versão 4)
+1. **Agendador:** em Integrations → Cron deve existir o job `rhino-automacoes`.
+2. **Chave da IA:** cadastrada em Edge Functions → Secrets com o nome `ANTHROPIC_API_KEY`.
+3. **Função de IA:** `interpretar-automacao`, publicada com o arquivo `supabase/functions/interpretar-automacao/index.ts`.

@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Ban, Columns3, Cog, Megaphone, Plus, Search, Trash2, Users, Wrench, Factory } from 'lucide-react'
+import { Ban, Columns3, Cog, Megaphone, Plus, Search, Trash2, Users, Wrench, Factory, PlugZap } from 'lucide-react'
 import ConfigurarFunis from './ConfigurarFunis'
 import Usuarios from './Usuarios'
+import IntegracaoRD from './IntegracaoRD'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { carregarOpcoes } from '../lib/opcoes'
 import type { Opcao } from '../lib/funil'
 
-type Aba = 'funis' | 'usuarios' | 'maquinas' | 'fontes' | 'motivos' | 'segmentos'
+type Aba = 'funis' | 'usuarios' | 'maquinas' | 'fontes' | 'motivos' | 'segmentos' | 'rd'
 
 const LISTAS: Record<'maquinas' | 'fontes' | 'motivos' | 'segmentos', { tipo: Opcao['tipo']; titulo: string; singular: string; ajuda: string; comDescricao?: boolean }> = {
   maquinas: { tipo: 'maquina', titulo: 'Máquinas', singular: 'máquina', ajuda: 'Aparecem como sugestão no cadastro do lead e no filtro de máquinas.' },
@@ -23,6 +24,7 @@ const ABAS: { chave: Aba; rotulo: string; icone: React.ReactNode }[] = [
   { chave: 'fontes', rotulo: 'Fontes', icone: <Megaphone size={16} /> },
   { chave: 'motivos', rotulo: 'Motivos de perda', icone: <Ban size={16} /> },
   { chave: 'segmentos', rotulo: 'Segmentos', icone: <Factory size={16} /> },
+  { chave: 'rd', rotulo: 'Integração RD Station', icone: <PlugZap size={16} /> },
 ]
 
 export default function Configuracoes() {
@@ -34,7 +36,7 @@ export default function Configuracoes() {
       <div className="cabecalho">
         <div style={{ marginRight: 'auto' }}>
           <h1><Cog size={22} style={{ verticalAlign: -3 }} /> Painel de configurações</h1>
-          <div className="sub">Funis, usuários e as listas usadas no cadastro das negociações.</div>
+          <div className="sub">Funis, usuários, as listas usadas no cadastro das negociações e a integração com o RD Station.</div>
         </div>
       </div>
       <div className="config-abas" role="tablist">
@@ -46,6 +48,7 @@ export default function Configuracoes() {
       </div>
       {aba === 'funis' && <ConfigurarFunis embutido />}
       {aba === 'usuarios' && <Usuarios embutido />}
+      {aba === 'rd' && <IntegracaoRD />}
       {aba in LISTAS && <ListaOpcoes key={aba} {...LISTAS[aba as keyof typeof LISTAS]} />}
     </>
   )
