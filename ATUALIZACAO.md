@@ -1,6 +1,6 @@
 # Como aplicar a atualização no CRM (versão 6: cópia do RD Station)
 
-São 5 passos e levam uns 20 minutos. Depois disso, o CRM copia sozinho tudo o que acontece no RD Station.
+São 5 passos e levam uns 20 minutos. Depois disso, o CRM copia sozinho as negociações do **FUNIL 2027** do RD Station, com as anotações e tarefas delas.
 
 > Esta versão já inclui tudo das versões anteriores. Se você não aplicou a 5 ou a 5.1, basta seguir este guia.
 
@@ -49,7 +49,7 @@ O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não
 ## Ligar a cópia
 
 1. No CRM, entre como administrador e abra **Configurações → Integração RD Station**.
-2. Clique em **Testar conexão**. Devem aparecer os funis e os usuários do seu RD.
+2. Clique em **Testar conexão**. Deve aparecer o FUNIL 2027, com as etapas e o número de negociações, e os funis que ficam de fora.
 3. Clique em **Ligar e importar**.
    - A importação começa na hora e anda enquanto a tela estiver aberta.
    - Se você fechar a tela, ela continua sozinha a cada 5 minutos.
@@ -62,11 +62,11 @@ O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não
 
 **Só de ida.** O CRM lê o RD e não altera nada lá. A equipe continua trabalhando no RD durante o teste.
 
-**O que é copiado:**
-- funis e etapas;
-- negociações, com contato, WhatsApp, e-mail, empresa, valor, produtos (que viram máquinas), fonte, qualificação, previsão de fechamento e responsável;
-- anotações, ligações, e-mails e mensagens (aparecem na linha do tempo);
-- tarefas, pendentes e concluídas.
+**O que é copiado:** só o que está no **FUNIL 2027**. Os outros funis do RD ficam de fora.
+- as etapas do FUNIL 2027;
+- as negociações, com contato, WhatsApp, e-mail, empresa, valor, produtos (que viram máquinas), fonte, qualificação, previsão de fechamento e responsável;
+- as anotações, ligações, e-mails e mensagens dessas negociações (aparecem na linha do tempo);
+- as tarefas dessas negociações, pendentes e concluídas.
 
 **Quando atualiza:**
 - **Com webhooks** (o CRM tenta ligar sozinho; depende do plano do RD): a negociação aparece aqui segundos depois de criada ou alterada no RD.
@@ -74,8 +74,8 @@ O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não
 - A tela mostra qual dos dois está valendo.
 
 **Para onde vai cada negociação:**
-- Funil do RD com as mesmas etapas do Método Rhino (ex.: FUNIL 2027) → **Funil Padrão**, na etapa de mesmo nome.
-- Outros funis do RD → viram funis próprios aqui, com nome começando por **"RD ·"**.
+- Etapas do FUNIL 2027 → **Funil Padrão**, na etapa de mesmo nome.
+- Negociação movida no RD para outro funil → sai daqui na próxima atualização.
 - Ganha no RD → **6. Máquina vendida**.
 - Perdida → **8. Desqualificado**, com o motivo de perda do RD.
 - Congelada → **Pausada**.
@@ -105,6 +105,7 @@ O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não
 | "Não foi possível falar com a função sincronizar-rd" | Refaça o passo 4: confira o nome da função e se "Verify JWT" está desligado. |
 | "Falta o segredo RD_TOKEN" | Refaça o passo 3. Depois de salvar o segredo, publique a função de novo (Deploy). |
 | "O RD recusou o token (401)" | O token está errado ou foi trocado no RD. Copie de novo e atualize o segredo `RD_TOKEN`. |
+| "Não encontrei no RD o funil FUNIL 2027" | O nome do funil no RD mudou. A mensagem mostra os nomes que existem lá. Crie o segredo `FUNIL_RD` (passo 3) com o nome exato, por exemplo `FUNIL 2028`. |
 | "Não foi possível ligar os webhooks" | O seu plano do RD não tem webhooks. A cópia funciona do mesmo jeito, a cada 5 minutos. |
 | A importação não anda com a tela fechada | Em **Integrations → Cron** deve existir o job `rhino-rd-sincronizacao`. Se não existir, ative pg_cron e pg_net (passo 1, item 1) e rode o `schema.sql` de novo. |
 

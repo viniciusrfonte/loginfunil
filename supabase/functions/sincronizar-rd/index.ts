@@ -9,7 +9,11 @@
 //   • Webhooks (se o seu plano do RD tiver): a negociação chega na hora.
 //
 //  Segredo necessário (Supabase > Edge Functions > Secrets):
-//    RD_TOKEN = token da API do RD Station CRM (Perfil > Token da instância)
+//    RD_TOKEN = token da API do RD Station CRM (seu nome > Perfil > Token)
+//  Opcional:
+//    FUNIL_RD = nome do funil do RD a copiar (padrão: FUNIL 2027).
+//               Para mais de um, separe por ponto e vírgula.
+//  Só as negociações desse funil são copiadas, com as anotações e tarefas delas.
 //  Ao publicar a função, DESLIGUE a opção "Verify JWT" (o RD não envia login).
 //  Quem chama é conferido aqui dentro: admin logado, ou o segredo da integração.
 // =====================================================================
@@ -31,6 +35,7 @@ export interface Dependencias {
   token: string | undefined
   fetch: typeof fetch
   urlDaFuncao: string
+  funis?: string
   agora?: () => number
   esperar?: (ms: number) => Promise<void>
   orcamentoMs?: number
@@ -62,6 +67,9 @@ export function criarHandler(deps: Dependencias) {
   const esperar = deps.esperar ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
   const orcamento = deps.orcamentoMs ?? 45_000
   const db = deps.banco
+  const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ')
+  const nomesFunis = (deps.funis || 'FUNIL 2027').split(';').map(norm).filter(Boolean)
+  let funisCopiados: Json[] = []
 
   // ---------- Chamadas ao RD (respeita o limite de 120 por minuto) ----------
   let ultimaChamada = 0
@@ -85,9 +93,20 @@ export function criarHandler(deps: Dependencias) {
     }
   }
 
+  async function lerFunis() {
+    const r = await rd('/deal_pipelines')
+    const todos: Json[] = Array.isArray(r) ? r : (r.deal_pipelines ?? [])
+    const escolhidos = todos.filter((f) => nomesFunis.includes(norm(String(f.name ?? ''))))
+    if (!escolhidos.length) {
+      throw new ErroRD(0, `Não encontrei no RD o funil "${(deps.funis || 'FUNIL 2027')}". Funis que existem lá: ${todos.map((f) => f.name).join(', ') || 'nenhum'}.`)
+    }
+    return { todos, escolhidos }
+  }
+
   async function atualizarFunisEUsuarios() {
-    const funis = await rd('/deal_pipelines')
-    await db.rpc('rd_aplicar_funis', { lista: Array.isArray(funis) ? funis : (funis.deal_pipelines ?? []) })
+    const { escolhidos } = await lerFunis()
+    funisCopiados = escolhidos
+    await db.rpc('rd_aplicar_funis', { lista: escolhidos })
     let pagina = 1, total = 0
     for (;;) {
       const u = await rd('/users', { page: pagina, limit: LIMITE })
@@ -113,19 +132,28 @@ export function criarHandler(deps: Dependencias) {
   async function passoImportacao(est: Json): Promise<Json> {
     if (est.fase === 'funis') {
       await atualizarFunisEUsuarios()
-      return { fase: 'negociacoes', pagina: 1, cursor: null }
+      return { fase: 'negociacoes', pagina: 1, cursor: null, funil_atual: 0 }
     }
     if (est.fase === 'negociacoes') {
-      const r = await rd('/deals', { page: est.cursor ? undefined : est.pagina, next_page: est.cursor ?? undefined, limit: LIMITE, order: 'created_at', direction: 'asc' })
+      if (!funisCopiados.length) funisCopiados = (await lerFunis()).escolhidos
+      const idx = Number(est.funil_atual ?? 0)
+      const funil = funisCopiados[idx]
+      const r = funil
+        ? await rd('/deals', { page: est.cursor ? undefined : est.pagina, next_page: est.cursor ?? undefined, limit: LIMITE, order: 'created_at', direction: 'asc', deal_pipeline_id: funil.id })
+        : { deals: [], has_more: false }
       const lista = r.deals ?? []
       const n = await db.rpc('rd_aplicar_negociacoes', { lista })
       const mais = r.has_more ?? lista.length === LIMITE
+      if (!mais && idx + 1 < funisCopiados.length) {
+        return { negociacoes: est.negociacoes + n, pagina: 1, cursor: null, funil_atual: idx + 1,
+          primeira_data: [est.primeira_data, lista[0]?.created_at].filter(Boolean).sort()[0] ?? null }
+      }
       if (!mais) {
         const primeira = est.primeira_data ?? lista[0]?.created_at ?? est.inicio_importacao ?? new Date(agora()).toISOString()
         return { negociacoes: est.negociacoes + n, fase: 'anotacoes', pagina: 1, cursor: null, primeira_data: primeira, janela: dia(inicioDoMes(new Date(primeira))) }
       }
       const patch: Json = { negociacoes: est.negociacoes + n, pagina: est.pagina + 1, cursor: r.next_page ?? null }
-      if (est.pagina === 1 && lista[0]?.created_at) patch.primeira_data = lista[0].created_at
+      if (est.pagina === 1 && lista[0]?.created_at) patch.primeira_data = [est.primeira_data, lista[0].created_at].filter(Boolean).sort()[0]
       return patch
     }
     if (est.fase === 'anotacoes' || est.fase === 'tarefas') {
@@ -290,15 +318,19 @@ export function criarHandler(deps: Dependencias) {
     try {
       switch (corpo.acao) {
         case 'testar': {
-          const funis = await rd('/deal_pipelines')
+          const { todos, escolhidos } = await lerFunis()
           const u = await rd('/users', { limit: LIMITE })
-          const d = await rd('/deals', { limit: 1 })
-          const lista = Array.isArray(funis) ? funis : (funis.deal_pipelines ?? [])
+          let negociacoes: number | null = 0
+          for (const f of escolhidos) {
+            const d = await rd('/deals', { limit: 1, deal_pipeline_id: f.id })
+            negociacoes = d.total == null || negociacoes == null ? null : negociacoes + Number(d.total)
+          }
           return json({
             ok: true,
-            funis: lista.map((f: Json) => ({ nome: f.name, etapas: (f.deal_stages ?? []).map((s: Json) => s.name) })),
+            funis: escolhidos.map((f: Json) => ({ nome: f.name, etapas: (f.deal_stages ?? []).map((s: Json) => s.name) })),
+            ignorados: todos.filter((f) => !escolhidos.includes(f)).map((f) => f.name),
             usuarios: (u.users ?? []).map((x: Json) => ({ nome: x.name, email: x.email })),
-            negociacoes: d.total ?? null,
+            negociacoes,
           })
         }
         case 'ativar': {
@@ -362,5 +394,5 @@ if (typeof Deno !== 'undefined' && Deno?.serve) {
       return !!p && p.ativo && p.papel === 'admin'
     },
   }
-  Deno.serve(criarHandler({ banco, token: Deno.env.get('RD_TOKEN'), fetch, urlDaFuncao: `${url}/functions/v1/sincronizar-rd` }))
+  Deno.serve(criarHandler({ banco, token: Deno.env.get('RD_TOKEN'), funis: Deno.env.get('FUNIL_RD'), fetch, urlDaFuncao: `${url}/functions/v1/sincronizar-rd` }))
 }

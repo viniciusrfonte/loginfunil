@@ -6,7 +6,7 @@ import { recarregarFunis, useFunis } from '../lib/funis'
 import { useAuth } from '../lib/auth'
 import { fmtDataHora, fmtNum, tempoRelativo } from '../lib/format'
 
-type Teste = { funis: { nome: string; etapas: string[] }[]; usuarios: { nome: string; email: string }[]; negociacoes: number | null }
+type Teste = { funis: { nome: string; etapas: string[] }[]; ignorados?: string[]; usuarios: { nome: string; email: string }[]; negociacoes: number | null }
 
 export default function IntegracaoRD() {
   const [estado, setEstado] = useState<EstadoRD | null>(null)
@@ -63,7 +63,7 @@ export default function IntegracaoRD() {
           <PlugZap size={28} color="var(--verde)" />
           <div style={{ marginRight: 'auto' }}>
             <h2 style={{ margin: 0 }}>Integração com o RD Station CRM</h2>
-            <div className="sub">Cópia só de ida: tudo o que acontece no RD aparece aqui. Nada daqui é enviado para o RD.</div>
+            <div className="sub">Cópia só de ida do <b>FUNIL 2027</b>: as negociações desse funil no RD, com anotações e tarefas, aparecem aqui. Nada daqui é enviado para o RD.</div>
           </div>
           <span className={`tag ${ligada && fase === 'concluido' ? 'verde' : emImportacao ? 'amarelo' : ''}`} style={{ fontSize: 13 }}>
             {ligada && fase === 'concluido' ? <CheckCircle2 size={13} /> : emImportacao ? <Loader2 size={13} className="girar" /> : <PauseCircle size={13} />} {!ligada && jaImportou ? 'Pausada' : FASES[fase]}
@@ -97,7 +97,7 @@ export default function IntegracaoRD() {
           </button>
           {!ligada ? (
             <button className="btn pri" disabled={!!ocupado} onClick={() => executar('ativar', async () => {
-              if (!jaImportou && !confirm('Ligar a cópia do RD Station? Todas as negociações, anotações e tarefas do RD serão copiadas para cá. Nada é alterado no RD.')) return
+              if (!jaImportou && !confirm('Ligar a cópia do RD Station? As negociações do FUNIL 2027, com anotações e tarefas, serão copiadas para cá. Nada é alterado no RD.')) return
               const r = await acaoRD('ativar')
               if (r.aviso) setAviso(r.aviso)
               await carregar()
@@ -139,7 +139,7 @@ export default function IntegracaoRD() {
       {teste && (
         <div className="card card-pad">
           <h3 style={{ marginTop: 0 }}><CheckCircle2 size={18} color="var(--verde)" style={{ verticalAlign: -3 }} /> Conexão com o RD funcionando</h3>
-          <p className="sub">Encontrado no RD: {teste.funis.length} funil(is), {teste.usuarios.length} usuário(s){teste.negociacoes !== null ? ` e ${fmtNum(teste.negociacoes)} negociações` : ''}.</p>
+          <p className="sub">Será copiado: {teste.funis.map((f) => f.nome).join(', ')}{teste.negociacoes !== null ? `, com ${fmtNum(teste.negociacoes)} negociações` : ''}. Usuários no RD: {teste.usuarios.length}.{teste.ignorados?.length ? ` Ficam de fora: ${teste.ignorados.join(', ')}.` : ''}</p>
           <ul style={{ margin: 0, paddingLeft: 18 }}>
             {teste.funis.map((f) => <li key={f.nome}><b>{f.nome}</b>: {f.etapas.join(' → ')}</li>)}
           </ul>
@@ -149,7 +149,7 @@ export default function IntegracaoRD() {
       {etapas.length > 0 && (
         <div className="card card-pad">
           <h3 style={{ marginTop: 0 }}>Para onde vai cada etapa do RD</h3>
-          <p className="sub">Funis do RD com as mesmas etapas do Método Rhino entram no Funil Padrão. Os outros viram funis próprios, com o nome começando por "RD ·".</p>
+          <p className="sub">As etapas do FUNIL 2027 entram nas etapas de mesmo nome do Funil Padrão. Os outros funis do RD não são copiados.</p>
           <div className="tabela-rolagem">
             <table className="tabela">
               <thead><tr><th>Funil no RD</th><th>Etapa no RD</th><th>Funil aqui</th><th>Etapa aqui</th></tr></thead>
@@ -211,6 +211,7 @@ export default function IntegracaoRD() {
           <li>As negociações copiadas mostram o selo <b>RD</b> e não podem ser editadas nem movidas aqui, porque a próxima conferência traria de volta o que está no RD.</li>
           <li>Cada negociação mostra <b>o que falta pelo Método Rhino</b> para a etapa em que está (ex.: WhatsApp, valor das máquinas, setor). Use isso para orientar a equipe.</li>
           <li>Anotações e tarefas criadas aqui ficam só aqui. As automações do CRM não agem sobre negociações copiadas.</li>
+          <li>Negociação movida no RD para outro funil sai daqui na próxima atualização.</li>
           <li>Negociação excluída no RD some daqui na hora com webhooks ligados. Sem webhooks, ela continua aqui até ser excluída manualmente.</li>
         </ul>
       </div>

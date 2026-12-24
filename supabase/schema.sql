@@ -1253,8 +1253,9 @@ alter table public.rd_sync_estado add column if not exists cursor text;         
 alter table public.rd_sync_estado add column if not exists janela date;            -- mês sendo lido (anotações/tarefas)
 alter table public.rd_sync_estado add column if not exists travado_ate timestamptz; -- evita duas execuções ao mesmo tempo
 alter table public.rd_sync_estado add column if not exists webhooks boolean not null default false;
-alter table public.rd_sync_estado add column if not exists primeira_data timestamptz;
-alter table public.rd_sync_estado add column if not exists ativo boolean not null default false;   -- espelho de rd_config.ativo, para a tela     -- negociação mais antiga do RD
+alter table public.rd_sync_estado add column if not exists primeira_data timestamptz;      -- negociação mais antiga do RD
+alter table public.rd_sync_estado add column if not exists ativo boolean not null default false;   -- espelho de rd_config.ativo, para a tela
+alter table public.rd_sync_estado add column if not exists funil_atual integer not null default 0;  -- qual funil do RD está sendo importado
 insert into public.rd_sync_estado (id) values (1) on conflict do nothing;
 
 create table if not exists public.rd_log (
@@ -1288,6 +1289,8 @@ create or replace function public.rd_aplicar_funis(lista jsonb)
 returns integer language plpgsql security definer set search_path = public as $$
 declare p jsonb; st jsonb; f_id uuid; e_id uuid; todas_batem boolean; n int := 0; v_ordem int;
 begin
+  -- só ficam mapeadas as etapas dos funis recebidos
+  delete from rd_etapas where rd_pipeline_id not in (select x ->> 'id' from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) x);
   for p in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
     select coalesce(bool_and(rd_etapa_padrao(x ->> 'name') is not null), false) into todas_batem
     from jsonb_array_elements(coalesce(p -> 'deal_stages', '[]'::jsonb)) x;
@@ -1375,6 +1378,12 @@ begin
   perform set_config('rhino.importacao', '1', true);
 
   select * into m from rd_etapas where rd_stage_id = stage_id;
+  -- Negociação fora dos funis copiados (ou movida para outro funil no RD): não fica aqui
+  if m.rd_stage_id is null then
+    delete from leads where rd_id = rid;
+    perform set_config('rhino.importacao', '', true);
+    return null;
+  end if;
   v_funil := coalesce(m.funil_id, funil_padrao_id());
   venceu := lower(coalesce(d ->> 'win', 'null'));
   justif := coalesce(nullif(d -> 'deal_lost_reason' ->> 'name', ''), nullif(d ->> 'lost_reason', ''), 'Perdido no RD Station');
@@ -1542,8 +1551,7 @@ returns integer language plpgsql security definer set search_path = public as $$
 declare d jsonb; n int := 0;
 begin
   for d in select * from jsonb_array_elements(coalesce(lista, '[]'::jsonb)) loop
-    perform rd_aplicar_negociacao(d);
-    n := n + 1;
+    if rd_aplicar_negociacao(d) is not null then n := n + 1; end if;
   end loop;
   return n;
 end $$;
