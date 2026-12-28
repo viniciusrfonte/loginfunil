@@ -1706,3 +1706,34 @@ do $$ begin
     grant execute on function public.rd_travar(integer), public.rd_destravar() to service_role;
   end if;
 end $$;
+
+-- =====================================================================
+-- 13. ADMINISTRADOR DEFINE A SENHA DE OUTRO USUÁRIO
+--     Sem precisar da senha atual. Só administradores ativos podem usar.
+-- =====================================================================
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+
+create or replace function public.admin_definir_senha(p_usuario uuid, p_senha text)
+returns void language plpgsql security definer set search_path = public, extensions, auth as $$
+begin
+  if not public.eh_admin() then
+    raise exception 'Apenas administradores podem alterar a senha de outro usuário.';
+  end if;
+  if p_usuario = auth.uid() then
+    raise exception 'Para trocar a sua própria senha, use "Alterar senha" no menu.';
+  end if;
+  if length(coalesce(p_senha, '')) < 6 then
+    raise exception 'A senha precisa ter pelo menos 6 caracteres.';
+  end if;
+  if not exists (select 1 from public.profiles where id = p_usuario) then
+    raise exception 'Usuário não encontrado.';
+  end if;
+  update auth.users
+     set encrypted_password = crypt(p_senha, gen_salt('bf')),
+         email_confirmed_at = coalesce(email_confirmed_at, now()),   -- libera o acesso mesmo sem confirmar o e-mail
+         updated_at = now()
+   where id = p_usuario;
+end $$;
+revoke execute on function public.admin_definir_senha(uuid, text) from public, anon;
+grant execute on function public.admin_definir_senha(uuid, text) to authenticated;

@@ -46,6 +46,17 @@ O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não
    - o arquivo `ATUALIZACAO.md`.
 4. Clique em **Commit changes**. A Vercel publica em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
 
+## Novidade: administrador altera a senha de outro usuário
+
+Em **Configurações → Usuários**, clique em **Editar** no usuário e depois em **Alterar senha**. Digite a nova senha duas vezes, com no mínimo 6 caracteres, e clique em **Salvar nova senha**. Não é preciso saber a senha atual.
+
+- Só administradores veem e usam esse botão.
+- Para trocar a sua própria senha, continue usando **Alterar senha** no menu, embaixo à esquerda.
+
+**Para ativar:**
+1. Rode o `schema.sql` novo no Supabase.
+2. Suba a pasta `src` no GitHub.
+
 ## Novidade: automação "copiar para outro funil"
 
 A aba **Automações** agora aceita pedidos de cópia da negociação para outro funil. Exemplo de comando:

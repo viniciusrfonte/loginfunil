@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { createClient } from '@supabase/supabase-js'
-import { UserPlus } from 'lucide-react'
+import { KeyRound, UserPlus } from 'lucide-react'
 import Modal from '../components/Modal'
 import { useAuth } from '../lib/auth'
 import { supabase, mensagemErro } from '../lib/supabase'
@@ -71,6 +71,7 @@ function EditarUsuario({ u, ehVoce, aoFechar, aoSalvar }: { u: Profile; ehVoce: 
         </label>
         <label className="check"><input type="checkbox" checked={ativo} disabled={ehVoce} onChange={(e) => setAtivo(e.target.checked)} /><span>Usuário ativo (pode entrar no CRM)</span></label>
         {ehVoce && <div className="aviso-box">Você não pode alterar o próprio perfil de acesso nem se desativar.</div>}
+        {!ehVoce && <SenhaDoUsuario u={u} />}
         {erro && <div className="erro-box">{erro}</div>}
       </div>
     </Modal>
@@ -142,5 +143,54 @@ function NovoUsuario({ aoFechar, aoSalvar }: { aoFechar: () => void; aoSalvar: (
         {erro && <div className="erro-box">{erro}</div>}
       </form>
     </Modal>
+  )
+}
+
+function SenhaDoUsuario({ u }: { u: Profile }) {
+  const [aberto, setAberto] = useState(false)
+  const [senha, setSenha] = useState('')
+  const [confirma, setConfirma] = useState('')
+  const [ver, setVer] = useState(false)
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro] = useState('')
+  const [ok, setOk] = useState(false)
+
+  async function salvarSenha() {
+    setErro(''); setOk(false)
+    if (senha.length < 6) return setErro('A senha precisa ter pelo menos 6 caracteres.')
+    if (senha !== confirma) return setErro('As duas senhas não são iguais.')
+    setSalvando(true)
+    const { error } = await supabase.rpc('admin_definir_senha', { p_usuario: u.id, p_senha: senha })
+    setSalvando(false)
+    if (error) {
+      setErro(/admin_definir_senha|schema cache|does not exist/i.test(error.message)
+        ? 'O banco ainda não tem essa função. Rode o schema.sql novo no Supabase.'
+        : mensagemErro(error))
+      return
+    }
+    setOk(true); setSenha(''); setConfirma(''); setAberto(false)
+  }
+
+  return (
+    <div style={{ borderTop: '1px solid var(--borda, #e5e7eb)', paddingTop: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <b style={{ marginRight: 'auto' }}>Senha</b>
+        {!aberto && <button type="button" className="btn peq" onClick={() => { setAberto(true); setOk(false) }}><KeyRound size={15} /> Alterar senha</button>}
+      </div>
+      {ok && <div className="aviso-box" style={{ marginTop: 8 }}>Senha alterada. Passe a nova senha para {u.nome}.</div>}
+      {aberto && (
+        <div className="grid" style={{ marginTop: 8 }}>
+          <label className="campo"><span>Nova senha</span><input className="inp" type={ver ? 'text' : 'password'} autoComplete="new-password" value={senha} onChange={(e) => setSenha(e.target.value)} placeholder="Mínimo de 6 caracteres" /></label>
+          <label className="campo"><span>Repita a nova senha</span><input className="inp" type={ver ? 'text' : 'password'} autoComplete="new-password" value={confirma} onChange={(e) => setConfirma(e.target.value)} /></label>
+          <label className="check"><input type="checkbox" checked={ver} onChange={(e) => setVer(e.target.checked)} /><span>Mostrar senha</span></label>
+          {erro && <div className="erro-box">{erro}</div>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn" onClick={() => { setAberto(false); setSenha(''); setConfirma(''); setErro('') }}>Cancelar</button>
+            <button type="button" className="btn pri" disabled={salvando} onClick={salvarSenha}>{salvando ? 'Salvando…' : 'Salvar nova senha'}</button>
+          </div>
+          <div className="sub">A senha atual não é necessária. O usuário passa a entrar com a nova senha.</div>
+        </div>
+      )}
+    </div>
   )
 }
