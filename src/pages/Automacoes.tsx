@@ -14,7 +14,8 @@ export default function Automacoes() {
   const [editor, setEditor] = useState<Automacao | 'nova' | null>(null)
   const [historico, setHistorico] = useState<Automacao | null>(null)
   const [aviso, setAviso] = useState('')
-  const { nomeFunil, colunasDe } = useFunis()
+  const { funis, nomeFunil, colunasDe } = useFunis()
+  const destinos = funis.map((f) => ({ id: f.id, nome: f.nome, colunas: colunasDe(f.id) }))
   const { usuarios } = useAuth()
 
   const carregar = useCallback(() => {
@@ -81,7 +82,7 @@ export default function Automacoes() {
               </div>
               <p className="automacao-comando">“{a.comando}”</p>
               <dl className="regra">
-                {descreverRegra(a.regra, colunasDe(a.funil_id), usuarios).map((l) => <div key={l.rotulo}><dt>{l.rotulo}</dt><dd>{l.texto}</dd></div>)}
+                {descreverRegra(a.regra, colunasDe(a.funil_id), usuarios, destinos).map((l) => <div key={l.rotulo}><dt>{l.rotulo}</dt><dd>{l.texto}</dd></div>)}
               </dl>
             </div>
           ))}
@@ -106,6 +107,7 @@ function EditorAutomacao({ existente, aoFechar, aoSalvar }: { existente: Automac
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const colunas = colunasDe(funilId)
+  const destinos = funis.map((f) => ({ id: f.id, nome: f.nome, colunas: colunasDe(f.id) }))
   const desatualizado = !!resultado && (comando.trim() !== comandoInterpretado.trim() || (existente && funilId !== existente.funil_id && comandoInterpretado === existente.comando))
 
   async function interpretar() {
@@ -115,9 +117,11 @@ function EditorAutomacao({ existente, aoFechar, aoSalvar }: { existente: Automac
       const r = await interpretarComando(comando, {
         funil: nomeFunil(funilId),
         etapas: colunas.map((c) => ({ chave: c.chave, nome: c.nome })),
-        usuarios: usuarios.filter((u) => u.ativo).map((u) => ({ id: u.id, nome: u.nome, papel: u.papel })),
+        usuarios: usuarios.filter((u) => u.ativo).map((u) => ({ id: u.id, nome: u.nome, email: u.email, papel: u.papel })),
         origens: ORIGENS,
         setores: SETORES,
+        funil_id: funilId,
+        funis: destinos.filter((d) => d.id !== funilId).map((d) => ({ id: d.id, nome: d.nome, etapas: d.colunas.map((c) => ({ chave: c.chave, nome: c.nome })) })),
       })
       setResultado(r)
       setComandoInterpretado(comando)
@@ -180,7 +184,7 @@ function EditorAutomacao({ existente, aoFechar, aoSalvar }: { existente: Automac
             {desatualizado && <div className="aviso-box" style={{ marginBottom: 8 }}>O comando ou o funil mudou. Clique em “Interpretar de novo”.</div>}
             {resultado.entendeu ? (
               <dl className="regra">
-                {descreverRegra(resultado.regra, colunas, usuarios).map((l) => <div key={l.rotulo}><dt>{l.rotulo}</dt><dd>{l.texto}</dd></div>)}
+                {descreverRegra(resultado.regra, colunas, usuarios, destinos).map((l) => <div key={l.rotulo}><dt>{l.rotulo}</dt><dd>{l.texto}</dd></div>)}
               </dl>
             ) : <div className="erro-box">Não deu para montar uma automação com esse comando. Tente descrever quando ela deve agir e o que deve fazer.</div>}
             {resultado.nao_suportado?.length > 0 && (
@@ -196,7 +200,7 @@ function EditorAutomacao({ existente, aoFechar, aoSalvar }: { existente: Automac
           <p style={{ margin: '8px 0 0', lineHeight: 1.7 }}>
             <b>Quando:</b> negociação parada há X tempo · sem contato há X tempo · sem atividade há X tempo · tarefa atrasada · lead novo · entrou numa etapa · venda fechada · negociação perdida.<br />
             <b>Se:</b> etapa, origem, setor, estado, vendedor, faixa de valor, qualificação, sem tarefa, nunca contatado, máquina.<br />
-            <b>Então:</b> distribuir em rodízio · transferir para um vendedor · criar tarefa · registrar anotação · avisar dentro do CRM · mudar qualificação · pausar.<br />
+            <b>Então:</b> distribuir em rodízio · transferir para um vendedor · criar tarefa · registrar anotação · avisar dentro do CRM · mudar qualificação · pausar · <b>copiar a negociação para outro funil</b> (escolhendo funil, etapa e responsável; leva dados, máquinas, valores e histórico, e cada negociação é copiada uma vez só).<br />
             Envio automático de WhatsApp ou e-mail depende de integração e ainda não está disponível.
           </p>
         </details>

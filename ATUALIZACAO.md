@@ -46,6 +46,25 @@ O token dá acesso ao RD inteiro. Cole ele **só** no Supabase, no passo 3. Não
    - o arquivo `ATUALIZACAO.md`.
 4. Clique em **Commit changes**. A Vercel publica em cerca de 1 minuto. Depois, atualize a página do CRM (Ctrl+F5).
 
+## Novidade: automação "copiar para outro funil"
+
+A aba **Automações** agora aceita pedidos de cópia da negociação para outro funil. Exemplo de comando:
+
+> Quando uma negociação for movida para Máquina vendida, criar uma cópia no funil PÓS VENDAS, na etapa BackLog, para o usuário comercial12@rhinomaquinas.com.br.
+
+- A cópia leva os dados do cliente, as máquinas com os valores, o valor total, a qualificação e as anotações e interações já registradas, cada uma com o autor original.
+- As tarefas pendentes ficam só na negociação original.
+- **A negociação original não muda:** continua no mesmo funil, na mesma etapa e com o mesmo responsável.
+- **Não duplica:** cada negociação é copiada uma vez só para aquele funil, mesmo que volte para Máquina vendida.
+- A cópia tem um link para a negociação original, e o novo responsável recebe um aviso em Notificações.
+- Também vale para as vendas que chegam do RD Station.
+
+**Antes de usar:**
+- O funil de destino e a etapa (ex.: PÓS VENDAS → BackLog) precisam existir em **Configurações → Funis**.
+- O responsável precisa ter conta no CRM.
+
+**Importante:** como a IA aprendeu esse pedido novo, publique de novo a função `interpretar-automacao`. No Supabase, abra **Edge Functions → interpretar-automacao → Code**, cole o arquivo novo `supabase/functions/interpretar-automacao/index.ts` e clique em **Deploy**. Se a função ainda não existir, crie como no lembrete do fim deste arquivo.
+
 ## Ligar a cópia
 
 1. No CRM, entre como administrador e abra **Configurações → Integração RD Station**.

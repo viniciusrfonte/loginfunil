@@ -194,6 +194,8 @@ alter table public.leads add column if not exists qualificacao smallint check (q
 alter table public.leads add column if not exists previsao_fechamento date;
 alter table public.leads add column if not exists proxima_tarefa_em timestamptz;
 alter table public.leads add column if not exists ultima_interacao timestamptz;
+alter table public.leads add column if not exists copia_de uuid references public.leads (id) on delete set null;  -- negociação de origem, quando criada por cópia
+create index if not exists leads_copia_de_idx on public.leads (copia_de) where copia_de is not null;
 alter table public.leads alter column etapa drop not null;
 alter table public.leads drop constraint if exists etapa_conforme_funil;
 alter table public.leads add constraint etapa_conforme_funil check (
@@ -464,7 +466,8 @@ returns trigger language plpgsql security definer set search_path = public as $$
 begin
   insert into historico_etapas (lead_id, de, para, de_etapa_id, para_etapa_id, usuario_id, observacao)
   values (new.id, null, new.etapa, null, new.etapa_id, auth.uid(),
-          case when coalesce(current_setting('rhino.importacao', true), '') = '1' then 'Copiado do RD Station' else 'Lead cadastrado' end);
+          coalesce(nullif(current_setting('rhino.observacao', true), ''),
+                   case when coalesce(current_setting('rhino.importacao', true), '') = '1' then 'Copiado do RD Station' else 'Lead cadastrado' end));
   return new;
 end $$;
 
@@ -914,8 +917,21 @@ begin
     raise exception 'A automação precisa de pelo menos uma ação.';
   end if;
   for a in select * from jsonb_array_elements(new.regra -> 'acoes') loop
-    if coalesce(a ->> 'tipo', '') not in ('transferir_rodizio', 'transferir_para', 'criar_tarefa', 'anotar', 'notificar', 'qualificar', 'pausar') then
+    if coalesce(a ->> 'tipo', '') not in ('transferir_rodizio', 'transferir_para', 'criar_tarefa', 'anotar', 'notificar', 'qualificar', 'pausar', 'copiar_para_funil') then
       raise exception 'Ação de automação inválida: %', coalesce(a ->> 'tipo', '(vazia)');
+    end if;
+    if a ->> 'tipo' = 'copiar_para_funil' then
+      if not exists (select 1 from funis f where f.id::text = a ->> 'funil_id') then
+        raise exception 'Escolha o funil de destino da cópia.';
+      end if;
+      if (a ->> 'funil_id') = '00000000-0000-0000-0000-000000000001' then
+        if coalesce(a ->> 'etapa', '') !~ '^[1-8]$' then raise exception 'Escolha a etapa de destino da cópia.'; end if;
+      elsif not exists (select 1 from funil_etapas e where e.id::text = a ->> 'etapa_id' and e.funil_id::text = a ->> 'funil_id') then
+        raise exception 'A etapa de destino não pertence ao funil escolhido.';
+      end if;
+      if (a ->> 'funil_id') = new.funil_id::text then
+        raise exception 'O funil de destino da cópia precisa ser diferente do funil da automação.';
+      end if;
     end if;
   end loop;
   return new;
@@ -980,6 +996,7 @@ declare
   a record; l public.leads; ac jsonb;
   g text; h numeric; etapas text[]; v_chave text; v_resumo text[];
   candidatos uuid[]; idx int; novo uuid; total int := 0; dest uuid;
+  altera_original boolean; copia uuid; v_funil_nome text; v_obs text;
 begin
   -- Pela tela, só gestor/admin pode disparar manualmente; o agendador roda sem usuário
   if auth.uid() is not null and not eh_gestao() then
@@ -991,11 +1008,15 @@ begin
     g := a.regra -> 'gatilho' ->> 'tipo';
     h := coalesce((a.regra -> 'gatilho' ->> 'horas')::numeric, 0);
     etapas := jsonb_textos(a.regra -> 'etapas');
+    -- Negociações copiadas do RD só ficam de fora quando a automação mudaria a negociação
+    -- (o RD sobrescreveria). Copiar, anotar, criar tarefa e avisar podem agir nelas.
+    select coalesce(bool_or(x ->> 'tipo' in ('transferir_rodizio', 'transferir_para', 'qualificar', 'pausar')), false)
+      into altera_original from jsonb_array_elements(a.regra -> 'acoes') x;
 
     for l in
       select * from leads x
       where x.funil_id = a.funil_id
-        and x.rd_id is null            -- negociações copiadas do RD Station ficam de fora
+        and (x.rd_id is null or not altera_original)
         and (cardinality(etapas) = 0 or coalesce(x.etapa_id::text, x.etapa::text) = any (etapas))
         and case g
               when 'venda_fechada' then x.status = 'ganho' and x.fechado_em > a.created_at and x.fechado_em <= now() - make_interval(secs => h * 3600)
@@ -1079,6 +1100,52 @@ begin
         when 'pausar' then
           update leads set pausado = true where id = l.id;
           v_resumo := v_resumo || 'negociação pausada'::text;
+        when 'copiar_para_funil' then
+          select nome into v_funil_nome from funis where id = (ac ->> 'funil_id')::uuid;
+          -- nunca cria duas cópias da mesma negociação no mesmo funil
+          if v_funil_nome is not null and not exists (select 1 from leads c where c.copia_de = l.id and c.funil_id = (ac ->> 'funil_id')::uuid) then
+            dest := coalesce(
+              (select id from profiles where ativo and id = nullif(ac ->> 'vendedor_id', '')::uuid),
+              l.vendedor_id);
+            v_obs := 'Cópia de "' || l.nome || '" criada pela automação "' || a.nome || '"';
+            perform set_config('rhino.importacao', '1', true);   -- a cópia entra direto na etapa escolhida
+            perform set_config('rhino.observacao', v_obs, true);
+            insert into leads (nome, empresa, cnpj, telefone, whatsapp, email, cidade, estado, setor, origem,
+              produto_interesse, maquina_interesse, valor_estimado, funil_id, etapa, etapa_id, etapa_desde, status,
+              qualificacao, vendedor_id, criado_por, necessidade_confirmada, uso_maquina, respostas, sinais_quentes,
+              classificacao, cliente_pediu_proposta, decidiu_compra, dados_contrato_solicitados, pedido_assinado,
+              pagamento_confirmado, ultimo_contato, ultima_interacao, copia_de)
+            values (l.nome, l.empresa, l.cnpj, l.telefone, l.whatsapp, l.email, l.cidade, l.estado, l.setor, l.origem,
+              l.produto_interesse, l.maquina_interesse, l.valor_estimado, (ac ->> 'funil_id')::uuid,
+              case when (ac ->> 'funil_id') = funil_padrao_id()::text then (ac ->> 'etapa')::smallint end,
+              case when (ac ->> 'funil_id') <> funil_padrao_id()::text then (ac ->> 'etapa_id')::uuid end,
+              now(), 'aberto', l.qualificacao, dest, null, l.necessidade_confirmada, l.uso_maquina, l.respostas,
+              l.sinais_quentes, l.classificacao, l.cliente_pediu_proposta, l.decidiu_compra, l.dados_contrato_solicitados,
+              l.pedido_assinado, l.pagamento_confirmado, l.ultimo_contato, l.ultima_interacao, l.id)
+            returning id into copia;
+            -- máquinas e valores
+            insert into lead_maquinas (lead_id, maquina, valor)
+            select copia, m.maquina, m.valor from lead_maquinas m where m.lead_id = l.id order by m.created_at;
+            -- histórico: anotações e interações já feitas (tarefas pendentes ficam só na original)
+            if coalesce((ac ->> 'copiar_historico')::boolean, true) then
+              perform set_config('rhino.sistema', '', true);      -- mantém o autor de cada anotação
+              insert into atividades (lead_id, tipo, descricao, agendada_para, concluida_em, usuario_id, created_at)
+              select copia, t.tipo, t.descricao, t.agendada_para, t.concluida_em, t.usuario_id, t.created_at
+              from atividades t where t.lead_id = l.id and t.concluida_em is not null order by t.created_at;
+              perform set_config('rhino.sistema', '1', true);
+            end if;
+            perform set_config('rhino.importacao', '', true);
+            perform set_config('rhino.observacao', '', true);
+            insert into atividades (lead_id, tipo, descricao, concluida_em, usuario_id)
+            values (copia, 'nota', '📋 ' || v_obs || '. Negociação original: ' || l.nome || ' (' || (select nome from funis where id = l.funil_id) || ').', now(), null);
+            begin
+              insert into notificacoes (usuario_id, titulo, mensagem, lead_id)
+              values (dest, 'Nova negociação em ' || v_funil_nome, l.nome || ' foi copiada para o funil ' || v_funil_nome || ' pela automação "' || a.nome || '".', copia);
+            end;
+            v_resumo := v_resumo || ('cópia criada no funil ' || v_funil_nome || ' para ' || (select nome from profiles where id = dest));
+          elsif v_funil_nome is not null then
+            v_resumo := v_resumo || ('cópia já existia no funil ' || v_funil_nome || ', nada foi duplicado');
+          end if;
         else null;
         end case;
       end loop;
@@ -1416,7 +1483,8 @@ begin
       v_funil, v_etapa, v_etapa_id, coalesce((d ->> 'updated_at')::timestamptz, now()), v_status,
       coalesce((d ->> 'hold')::boolean, false), (case when (d ->> 'rating') ~ '^[1-5]$' then (d ->> 'rating')::smallint end),
       nullif(left(d ->> 'prediction_date', 10), '')::date,
-      vend, null, case when v_status = 'perdido' then justif end, nullif(d ->> 'closed_at', '')::timestamptz,
+      vend, null, case when v_status = 'perdido' then justif end,
+      case when v_status <> 'aberto' then coalesce(nullif(d ->> 'closed_at', '')::timestamptz, nullif(d ->> 'updated_at', '')::timestamptz, nullif(d ->> 'created_at', '')::timestamptz, now()) end,
       coalesce((d ->> 'created_at')::timestamptz, now()), coalesce((d ->> 'updated_at')::timestamptz, now()), now(),
       d -> 'user' ->> 'name', v_etapa is not null and v_etapa >= 3)
     returning id into lid;
@@ -1439,7 +1507,10 @@ begin
       previsao_fechamento = coalesce(nullif(left(d ->> 'prediction_date', 10), '')::date, previsao_fechamento),
       vendedor_id = vend,
       justificativa_perda = case when v_status = 'perdido' then coalesce(justificativa_perda, justif) end,
-      fechado_em = nullif(d ->> 'closed_at', '')::timestamptz,
+      -- data de fechamento: a do RD; sem ela, o momento em que a venda/perda chegou aqui
+      fechado_em = case when v_status = 'aberto' then null
+                        else coalesce(nullif(d ->> 'closed_at', '')::timestamptz,
+                                      case when status = v_status then fechado_em end, now()) end,
       rd_atualizado_em = now(), rd_responsavel = d -> 'user' ->> 'name'
     where id = lid;
   end if;

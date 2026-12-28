@@ -5,7 +5,7 @@ import type { Coluna } from './funis'
 import type { Profile } from './types'
 
 export interface Acao {
-  tipo: 'transferir_rodizio' | 'transferir_para' | 'criar_tarefa' | 'anotar' | 'notificar' | 'qualificar' | 'pausar'
+  tipo: 'transferir_rodizio' | 'transferir_para' | 'criar_tarefa' | 'anotar' | 'notificar' | 'qualificar' | 'pausar' | 'copiar_para_funil'
   vendedores?: string[]
   vendedor_id?: string
   tipo_atividade?: string
@@ -15,6 +15,11 @@ export interface Acao {
   destinatarios?: 'gestores' | 'responsavel' | 'gestores_e_responsavel' | 'todos'
   mensagem?: string
   valor?: number
+  /** copiar_para_funil */
+  funil_id?: string
+  etapa?: number
+  etapa_id?: string
+  copiar_historico?: boolean
 }
 
 export interface Regra {
@@ -56,7 +61,9 @@ const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', curren
  * Descrição legível da regra, gerada pelo próprio CRM (não pela IA),
  * para você conferir exatamente o que será executado.
  */
-export function descreverRegra(r: Regra, colunas: Coluna[], usuarios: Profile[]) {
+export interface DestinoFunil { id: string; nome: string; colunas: Coluna[] }
+
+export function descreverRegra(r: Regra, colunas: Coluna[], usuarios: Profile[], destinos: DestinoFunil[] = []) {
   const nomeUsu = (id?: string) => usuarios.find((u) => u.id === id)?.nome ?? 'vendedor desconhecido'
   const nomeEtapa = (k: string) => colunas.find((c) => c.chave === k)?.nome ?? `etapa ${k}`
   const g = r.gatilho
@@ -98,6 +105,12 @@ export function descreverRegra(r: Regra, colunas: Coluna[], usuarios: Profile[])
       case 'notificar': return `Avisar ${dest[a.destinatarios ?? 'gestores']}${a.mensagem ? `: "${a.mensagem.replace(/\{lead\}/g, '[nome do lead]')}"` : ''}`
       case 'qualificar': return `Mudar a qualificação para ${a.valor} (${QUALIFICACOES.find((q) => q.valor === a.valor)?.rotulo ?? ''})`
       case 'pausar': return 'Pausar a negociação'
+      case 'copiar_para_funil': {
+        const f = destinos.find((d) => d.id === a.funil_id)
+        const chave = a.etapa != null ? String(a.etapa) : a.etapa_id
+        const et = f?.colunas.find((c) => c.chave === chave)?.nome ?? 'etapa desconhecida'
+        return `Criar uma cópia no funil ${f?.nome ?? 'desconhecido'}, etapa ${et}, para ${a.vendedor_id ? nomeUsu(a.vendedor_id) : 'o mesmo responsável'}${a.copiar_historico === false ? ' (sem o histórico)' : ', com dados, máquinas, valores e histórico'}. A original não muda e cada negociação é copiada uma vez só`
+      }
       default: return a.tipo
     }
   })

@@ -19,7 +19,8 @@ const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
 
 const GATILHOS = ['parado', 'sem_contato', 'sem_interacao', 'tarefa_vencida', 'novo_lead', 'entrou_etapa', 'venda_fechada', 'lead_perdido']
-const ACOES = ['transferir_rodizio', 'transferir_para', 'criar_tarefa', 'anotar', 'notificar', 'qualificar', 'pausar']
+const ACOES = ['transferir_rodizio', 'transferir_para', 'criar_tarefa', 'anotar', 'notificar', 'qualificar', 'pausar', 'copiar_para_funil']
+const FUNIL_PADRAO = '00000000-0000-0000-0000-000000000001'
 
 const ferramenta = {
   name: 'montar_automacao',
@@ -67,7 +68,7 @@ const ferramenta = {
             items: {
               type: 'object',
               properties: {
-                tipo: { type: 'string', enum: ACOES, description: 'transferir_rodizio = distribui entre vendedores em rodízio; transferir_para = um vendedor específico; criar_tarefa; anotar = nota na linha do tempo; notificar = aviso dentro do CRM; qualificar = muda a qualificação 1-5; pausar = pausa a negociação' },
+                tipo: { type: 'string', enum: ACOES, description: 'transferir_rodizio = distribui entre vendedores em rodízio; transferir_para = um vendedor específico; criar_tarefa; anotar = nota na linha do tempo; notificar = aviso dentro do CRM; qualificar = muda a qualificação 1-5; pausar = pausa a negociação; copiar_para_funil = cria uma cópia da negociação em OUTRO funil (a original não muda)' },
                 vendedores: { type: 'array', items: { type: 'string' }, description: 'transferir_rodizio: ids dos vendedores do rodízio (vazio = todos os vendedores ativos)' },
                 vendedor_id: { type: 'string', description: 'transferir_para: id do vendedor' },
                 tipo_atividade: { type: 'string', enum: ['ligacao', 'whatsapp', 'email', 'reuniao', 'visita', 'tarefa'], description: 'criar_tarefa' },
@@ -77,6 +78,9 @@ const ferramenta = {
                 destinatarios: { type: 'string', enum: ['gestores', 'responsavel', 'gestores_e_responsavel', 'todos'], description: 'notificar: quem recebe' },
                 mensagem: { type: 'string', description: 'notificar: texto; use {lead} para o nome do lead' },
                 valor: { type: 'integer', minimum: 1, maximum: 5, description: 'qualificar: nível' },
+                funil_id: { type: 'string', description: 'copiar_para_funil: id do funil de destino (da lista de funis de destino)' },
+                etapa_destino: { type: 'string', description: 'copiar_para_funil: chave da etapa de destino, dentro do funil de destino' },
+                copiar_historico: { type: 'boolean', description: 'copiar_para_funil: levar anotações e interações já feitas (padrão true)' },
               },
               required: ['tipo'],
             },
@@ -111,12 +115,16 @@ Use SOMENTE os gatilhos, condições e ações da ferramenta. Nunca invente aç�
 O CRM verifica as automações a cada 15 minutos. Converta prazos para HORAS (1 dia = 24).
 "Lead parado" = gatilho "parado". "Distribuir/redistribuir entre vendedores" = "transferir_rodizio". "Avisar/alertar" = "notificar" (aviso dentro do CRM).
 Use as chaves exatas das etapas e os ids exatos dos vendedores da lista abaixo. Registre em "duvidas" qualquer suposição.
+"Copiar/duplicar/criar cópia da negociação em outro funil" = "copiar_para_funil", com funil_id e etapa_destino da lista de funis de destino; o responsável da cópia vai em vendedor_id (id da lista de vendedores; o usuário pode ser citado por nome ou e-mail). Sem responsável citado, deixe vendedor_id vazio (a cópia fica com o mesmo responsável).
+Negociação "movida para Máquina vendida", "venda fechada" ou "ganha" = gatilho "venda_fechada" com horas 0 e etapas vazias. A cópia nunca é duplicada e a negociação original nunca é alterada por essa ação; não coloque isso em "nao_suportado".
+Se o funil ou a etapa de destino citados não existirem na lista, coloque em "nao_suportado" que é preciso criar o funil/etapa em Configurações → Funis.
 
 Funil: ${contexto?.funil ?? 'Funil Padrão'}
 Etapas (chave = nome): ${(contexto?.etapas ?? []).map((e: { chave: string; nome: string }) => `${e.chave} = ${e.nome}`).join('; ')}
-Vendedores (id = nome · perfil): ${(contexto?.usuarios ?? []).map((u: { id: string; nome: string; papel: string }) => `${u.id} = ${u.nome} · ${u.papel}`).join('; ')}
+Vendedores (id = nome · e-mail · perfil): ${(contexto?.usuarios ?? []).map((u: { id: string; nome: string; email?: string; papel: string }) => `${u.id} = ${u.nome} · ${u.email ?? ''} · ${u.papel}`).join('; ')}
 Origens: ${(contexto?.origens ?? []).join(', ')}
-Setores: ${(contexto?.setores ?? []).join(', ')}`
+Setores: ${(contexto?.setores ?? []).join(', ')}
+Funis de destino para cópia (id = nome: etapas chave = nome): ${(contexto?.funis ?? []).map((f: { id: string; nome: string; etapas: { chave: string; nome: string }[] }) => `${f.id} = ${f.nome}: ${f.etapas.map((e) => `${e.chave} = ${e.nome}`).join(', ')}`).join(' | ') || 'nenhum outro funil cadastrado'}`
 
     const resp = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -127,7 +135,7 @@ Setores: ${(contexto?.setores ?? []).join(', ')}`
         system: sistema,
         tools: [ferramenta],
         tool_choice: { type: 'tool', name: 'montar_automacao' },
-        messages: [{ role: 'user', content: String(comando).slice(0, 2000) }],
+        messages: [{ role: 'user', content: String(comando).slice(0, 4000) }],
       }),
     })
     if (!resp.ok) {
@@ -140,7 +148,23 @@ Setores: ${(contexto?.setores ?? []).join(', ')}`
 
     // Limpeza final: mantém só gatilhos e ações conhecidos
     const r = uso.input
+    const funisDestino: { id: string; etapas: { chave: string; nome: string }[] }[] = contexto?.funis ?? []
+    const usuariosOk = new Set((contexto?.usuarios ?? []).map((u: { id: string }) => u.id))
     r.regra.acoes = (r.regra.acoes ?? []).filter((a: { tipo: string }) => ACOES.includes(a.tipo))
+    r.nao_suportado = r.nao_suportado ?? []
+    r.regra.acoes = r.regra.acoes.flatMap((a: Record<string, unknown>) => {
+      if (a.tipo !== 'copiar_para_funil') return [a]
+      const f = funisDestino.find((x) => x.id === a.funil_id)
+      const chave = String(a.etapa_destino ?? '')
+      if (!f || f.id === contexto?.funil_id || !f.etapas.some((e) => e.chave === chave)) {
+        r.nao_suportado.push('O funil ou a etapa de destino da cópia não foi encontrado. Confira em Configurações → Funis.')
+        return []
+      }
+      const acao: Record<string, unknown> = { tipo: 'copiar_para_funil', funil_id: f.id, copiar_historico: a.copiar_historico !== false }
+      if (f.id === FUNIL_PADRAO) acao.etapa = Number(chave); else acao.etapa_id = chave
+      if (a.vendedor_id && usuariosOk.has(a.vendedor_id)) acao.vendedor_id = a.vendedor_id
+      return [acao]
+    })
     if (!GATILHOS.includes(r.regra?.gatilho?.tipo) || r.regra.acoes.length === 0) r.entendeu = false
     return json(r)
   } catch (e) {

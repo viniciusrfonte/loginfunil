@@ -59,6 +59,8 @@ export interface Lead {
   updated_at: string
   /** Preenchido quando a negociação foi copiada do RD Station. */
   rd_id?: string | null
+  /** Negociação de origem, quando esta foi criada por uma automação de cópia. */
+  copia_de?: string | null
   rd_pendencias?: string[] | null
   rd_responsavel?: string | null
   rd_atualizado_em?: string | null

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CalendarPlus, Check, FilePlus2, MessageCircle, MessageSquarePlus, PauseCircle, Pencil, Phone, PlayCircle, Repeat, Trash2 } from 'lucide-react'
 import MoverEtapaLivre from '../components/MoverEtapaLivre'
 import { useFunis, type Coluna } from '../lib/funis'
@@ -112,6 +112,12 @@ export default function LeadFicha() {
         {!lead.rd_id && <button className="btn" onClick={() => setModal('editar')}><Pencil size={16} /> Editar</button>}
       </div>
 
+      {lead.copia_de && (
+        <div className="rd-faixa" style={{ background: '#f3faf5', borderColor: '#cfe6d7', color: '#0b5d33' }}>
+          <span>📋</span>
+          <div>Esta negociação é uma cópia criada por automação. <Link to={`/leads/${lead.copia_de}`}>Abrir a negociação original</Link></div>
+        </div>
+      )}
       {lead.rd_id && (
         <div className="rd-faixa">
           <span className="tag selo-rd">RD</span>
